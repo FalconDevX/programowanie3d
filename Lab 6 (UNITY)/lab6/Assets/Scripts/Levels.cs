@@ -1,0 +1,67 @@
+using UnityEngine;
+
+// Level definition.
+public class LevelDefinition
+{
+    public string name;
+    public string description;
+    public float length;          // route length [m]
+    public float speed;           // player ship speed [m/s]
+    public float density;         // asteroids per 100 m of route
+    public float minRadius, maxRadius;
+    public float enemyInterval;   // seconds between enemy fighters (0 = none)
+    public float enemySpeed;      // enemies' own speed [m/s]
+    public int sky;               // skybox material index
+    public float skyRotation;
+    public Color sunColor;
+    public int planet;            // background planet (0 forest, 1 gas giant, 2 desert, 3 ice, 4 lava, 5 city)
+    public Vector3 planetOffset;  // planet position relative to the camera
+}
+
+public static class Levels
+{
+    public static readonly LevelDefinition[] All =
+    {
+        new LevelDefinition { name = "LAUNCH ORBIT", description = "A sparse field to warm up.",
+            length = 1400, speed = 32, density = 8, minRadius = 0.8f, maxRadius = 2.2f, sky = 0, skyRotation = 0,
+            sunColor = new Color(1f, 0.95f, 0.88f), planet = 0, planetOffset = new Vector3(-750f, -220f, 1500f) },
+        new LevelDefinition { name = "ASTEROID BELT", description = "Denser, faster and bigger rocks.",
+            length = 1900, speed = 38, density = 13, minRadius = 0.8f, maxRadius = 3.6f, sky = 1, skyRotation = 90,
+            sunColor = new Color(0.85f, 1f, 0.95f), planet = 1, planetOffset = new Vector3(800f, 260f, 1700f) },
+        new LevelDefinition { name = "PATROL", description = "The first enemy fighters on your course.",
+            length = 2200, speed = 42, density = 9, minRadius = 0.8f, maxRadius = 3f, enemyInterval = 2.6f, enemySpeed = 45,
+            sky = 2, skyRotation = 30, sunColor = new Color(1f, 0.82f, 0.7f), planet = 2, planetOffset = new Vector3(-650f, 300f, 1550f) },
+        new LevelDefinition { name = "SQUADRON", description = "Whole enemy flights and dense rocks.",
+            length = 2600, speed = 48, density = 11, minRadius = 0.8f, maxRadius = 3.6f, enemyInterval = 1.7f, enemySpeed = 55,
+            sky = 0, skyRotation = 200, sunColor = new Color(0.9f, 0.88f, 1f), planet = 3, planetOffset = new Vector3(700f, -260f, 1500f) },
+        new LevelDefinition { name = "BELT CORE", description = "Finale: everything at once, full throttle.",
+            length = 3000, speed = 56, density = 16, minRadius = 0.8f, maxRadius = 5f, enemyInterval = 1.25f, enemySpeed = 62,
+            sky = 2, skyRotation = 220, sunColor = new Color(1f, 0.75f, 0.6f), planet = 4, planetOffset = new Vector3(-500f, -330f, 1350f) },
+    };
+
+    public static int Unlocked
+    {
+        get => Mathf.Clamp(PlayerPrefs.GetInt("unlocked", 1), 1, All.Length);
+        set { if (value > Unlocked) { PlayerPrefs.SetInt("unlocked", Mathf.Min(value, All.Length)); PlayerPrefs.Save(); } }
+    }
+
+    public static int Best(int level) => PlayerPrefs.GetInt("best_" + level, 0);
+
+    public static bool SaveBest(int level, int score)
+    {
+        if (score <= Best(level)) return false;
+        PlayerPrefs.SetInt("best_" + level, score);
+        PlayerPrefs.Save();
+        return true;
+    }
+}
+
+// State passed between scenes
+public static class GameState
+{
+    public static int level;          // index 0..4
+    public static int score;
+    public static int kills;
+    public static bool victory;       // the last level was completed
+    public static bool newRecord;
+}

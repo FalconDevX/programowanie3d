@@ -1,0 +1,60 @@
+using UnityEngine;
+using UnityEngine.UI;
+
+// Settings panel - binds the controls to the Settings class (saved to PlayerPrefs immediately).
+public class SettingsPanel : MonoBehaviour
+{
+    public Slider master, music, sfx, sensitivity;
+    public Text masterValue, musicValue, sfxValue, sensitivityValue;
+    public Toggle fullscreen, invertY, cockpit, fps;
+    public Text qualityText;
+
+    bool loading;
+
+    void Awake()
+    {
+        master.onValueChanged.AddListener(v => { if (!loading) Settings.MasterVolume = v; Describe(); });
+        music.onValueChanged.AddListener(v => { if (!loading) Settings.MusicVolume = v; Describe(); });
+        sfx.onValueChanged.AddListener(v => { if (!loading) Settings.SfxVolume = v; Describe(); });
+        sensitivity.onValueChanged.AddListener(v => { if (!loading) Settings.MouseSensitivity = v; Describe(); });
+        fullscreen.onValueChanged.AddListener(v => { if (!loading) { Settings.Fullscreen = v; SoundManager.Click(); } });
+        invertY.onValueChanged.AddListener(v => { if (!loading) { Settings.InvertY = v; SoundManager.Click(); } });
+        cockpit.onValueChanged.AddListener(v => { if (!loading) { Settings.CockpitView = v; SoundManager.Click(); } });
+        fps.onValueChanged.AddListener(v => { if (!loading) { Settings.ShowFps = v; SoundManager.Click(); } });
+    }
+
+    void OnEnable() => Load();
+
+    void Load()
+    {
+        loading = true;
+        master.value = Settings.MasterVolume;
+        music.value = Settings.MusicVolume;
+        sfx.value = Settings.SfxVolume;
+        sensitivity.value = Settings.MouseSensitivity;
+        fullscreen.isOn = Settings.Fullscreen;
+        invertY.isOn = Settings.InvertY;
+        cockpit.isOn = Settings.CockpitView;
+        fps.isOn = Settings.ShowFps;
+        loading = false;
+        Describe();
+    }
+
+    void Describe()
+    {
+        masterValue.text = Mathf.RoundToInt(master.value * 100) + "%";
+        musicValue.text = Mathf.RoundToInt(music.value * 100) + "%";
+        sfxValue.text = Mathf.RoundToInt(sfx.value * 100) + "%";
+        sensitivityValue.text = sensitivity.value.ToString("0.0") + "×";
+        qualityText.text = Settings.QualityNames[Settings.Quality];
+    }
+
+    public void QualityPrev() { Settings.Quality = (Settings.Quality + 2) % 3; Describe(); }
+    public void QualityNext() { Settings.Quality = (Settings.Quality + 1) % 3; Describe(); }
+
+    public void ResetDefaults()
+    {
+        Settings.ResetDefaults();
+        Load();
+    }
+}

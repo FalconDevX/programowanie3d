@@ -1,0 +1,60 @@
+using UnityEngine;
+
+// Game settings stored in PlayerPrefs. Changing any value applies it immediately.
+public static class Settings
+{
+    public static event System.Action Changed;
+
+    public static readonly string[] QualityNames = { "LOW", "MEDIUM", "HIGH" };
+
+    public static float MasterVolume { get => PlayerPrefs.GetFloat("set_master", 0.8f); set => SetFloat("set_master", value); }
+    public static float MusicVolume { get => PlayerPrefs.GetFloat("set_music", 0.6f); set => SetFloat("set_music", value); }
+    public static float SfxVolume { get => PlayerPrefs.GetFloat("set_sfx", 0.8f); set => SetFloat("set_sfx", value); }
+    // mouse sensitivity: how fast mouse movement turns the aim direction
+    public static float MouseSensitivity { get => PlayerPrefs.GetFloat("set_sensitivity", 1.0f); set => SetFloat("set_sensitivity", value); }
+    public static int Quality { get => PlayerPrefs.GetInt("set_quality", 2); set { PlayerPrefs.SetInt("set_quality", Mathf.Clamp(value, 0, 2)); Apply(); } }
+    public static bool Fullscreen { get => PlayerPrefs.GetInt("set_fullscreen", 0) == 1; set { PlayerPrefs.SetInt("set_fullscreen", value ? 1 : 0); Apply(true); } }
+    public static bool InvertY { get => PlayerPrefs.GetInt("set_invert_y", 0) == 1; set { PlayerPrefs.SetInt("set_invert_y", value ? 1 : 0); Apply(); } }
+    public static bool CockpitView { get => PlayerPrefs.GetInt("set_cockpit", 0) == 1; set { PlayerPrefs.SetInt("set_cockpit", value ? 1 : 0); Apply(); } }
+    public static bool ShowFps { get => PlayerPrefs.GetInt("set_fps", 0) == 1; set { PlayerPrefs.SetInt("set_fps", value ? 1 : 0); Apply(); } }
+
+    static void SetFloat(string key, float v)
+    {
+        PlayerPrefs.SetFloat(key, v);
+        Apply();
+    }
+
+    public static void ResetDefaults()
+    {
+        foreach (var k in new[] { "set_master", "set_music", "set_sfx", "set_sensitivity", "set_quality", "set_invert_y", "set_fps", "set_cockpit" })
+            PlayerPrefs.DeleteKey(k);
+        Fullscreen = false;
+    }
+
+    public static void Apply(bool screen = false)
+    {
+        AudioListener.volume = MasterVolume;
+        int unityLevel = Quality == 2 ? QualitySettings.names.Length - 1 : 0;
+        if (QualitySettings.GetQualityLevel() != unityLevel) QualitySettings.SetQualityLevel(unityLevel, true);
+        if (screen)
+        {
+            if (Fullscreen)
+            {
+                var r = Screen.currentResolution;
+                Screen.SetResolution(r.width, r.height, FullScreenMode.FullScreenWindow);
+            }
+            else
+            {
+                Screen.SetResolution(1600, 900, FullScreenMode.Windowed);
+            }
+        }
+        PlayerPrefs.Save();
+        Changed?.Invoke();
+    }
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    static void Init()
+    {
+        Apply(Screen.fullScreen != Fullscreen);
+    }
+}

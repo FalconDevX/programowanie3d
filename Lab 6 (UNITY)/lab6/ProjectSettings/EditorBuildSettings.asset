@@ -9,13 +9,13 @@ EditorBuildSettings:
     path: Assets/Scenes/Menu.unity
     guid: eca1de2482260a5e0825f0941e5d5309
   - enabled: 1
-    path: Assets/Scenes/Gra.unity
-    guid: 9b3439347a19a1fe09d661f43b646a35
+    path: Assets/Scenes/Game.unity
+    guid: a5e894d60e445085c9996517429b9483
   - enabled: 1
-    path: Assets/Scenes/Instrukcja.unity
-    guid: 98dd065bb8b5b0e3fa8100a367d9dad9
+    path: Assets/Scenes/Instructions.unity
+    guid: a4962a1a3e1425537beceb15bc8e0bf1
   - enabled: 1
-    path: Assets/Scenes/KoniecGry.unity
-    guid: da02c2ef22a20d10caa4afd1a1f2d672
+    path: Assets/Scenes/GameOver.unity
+    guid: 8054d283b3d8f3d03b4c016a1f170eb8
   m_configObjects:
     com.unity.input.settings.actions: {fileID: -944628639613478452, guid: 052faaac586de48259a63d0c4782560b, type: 3}

@@ -1,0 +1,36 @@
+using UnityEngine;
+
+// Static asteroid (only spins slowly). radius = collision radius in metres.
+public class Asteroid : MonoBehaviour
+{
+    public float radius = 1f;
+    public int health = 1;
+    public bool background;        // decoration outside the flight corridor (no collisions)
+    public Vector3 spin;           // degrees / s
+    float appear;
+    Vector3 targetScale;
+
+    public void Init(float r, bool decoration)
+    {
+        radius = r * 0.85f;        // the mesh is irregular - collision slightly smaller than the outline
+        background = decoration;
+        health = Mathf.CeilToInt(r * 1.3f);
+        spin = Random.insideUnitSphere * Random.Range(5f, 30f) / Mathf.Max(1f, r * 0.5f);
+        transform.rotation = Random.rotation;
+        targetScale = Vector3.one * r * Random.Range(0.9f, 1.1f);
+        targetScale.x *= Random.Range(0.85f, 1.2f);
+        targetScale.y *= Random.Range(0.8f, 1.1f);
+        transform.localScale = Vector3.zero;
+        appear = 0f;
+    }
+
+    void Update()
+    {
+        transform.Rotate(spin * Time.deltaTime, Space.Self);
+        if (appear < 1f)
+        {
+            appear = Mathf.Min(1f, appear + Time.deltaTime * 1.5f);
+            transform.localScale = targetScale * Mathf.SmoothStep(0f, 1f, appear);
+        }
+    }
+}

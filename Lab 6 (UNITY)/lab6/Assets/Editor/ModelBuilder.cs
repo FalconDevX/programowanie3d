@@ -1,0 +1,603 @@
+using System.Collections.Generic;
+using System.IO;
+using UnityEditor;
+using UnityEngine;
+
+// Builds the game's prefabs. Ships, asteroids and the torpedo come from the imported glTF models
+// (Assets/Models/Imported/*.glb, imported with glTFast) - here they are scaled, centred and fitted with
+// gameplay parts (cannon muzzles, engine glows, trails, cockpit). Simple effect meshes (laser, pickups,
+// finish gate) are generated in code and saved to Assets/Models.
+public static class ModelBuilder
+{
+    const string ModelDir = "Assets/Models";
+    const string MatDir = "Assets/Materials";
+    const string PrefabDir = "Assets/Prefabs";
+    const string ImportDir = "Assets/Models/Imported";
+
+    public class Set
+    {
+        public GameObject player, enemy, shield, crystal, gate, laser, torpedo;
+        public GameObject[] planets;
+        public GameObject[] asteroids;
+        public Material sparkMaterial, debrisMaterial;
+        public Mesh debrisMesh;
+    }
+
+    public static Set BuildAll()
+    {
+        Directory.CreateDirectory(ModelDir);
+        Directory.CreateDirectory(MatDir);
+        Directory.CreateDirectory(PrefabDir);
+        var s = new Set();
+        s.sparkMaterial = Glow("Spark", Color.white, Texture("Assets/Art/UI/Spark.png"));
+        s.asteroids = Asteroids(out s.debrisMesh, out s.debrisMaterial);
+        s.laser = Laser();
+        s.torpedo = Torpedo();
+        s.player = PlayerShip();
+        s.enemy = Enemy();
+        s.shield = PickupPrefab("PickupShield", new Color(0.3f, 1f, 0.45f), 1f);
+        s.crystal = PickupPrefab("PickupCrystal", new Color(0.3f, 0.8f, 1f), 0.6f);
+        s.gate = FinishGate();
+        s.planets = Planets();
+        return s;
+    }
+
+    // ------------------------------------------------------------------ materials and textures
+
+    public static Texture2D Texture(string path, bool normalMap = false)
+    {
+        var ti = (TextureImporter)AssetImporter.GetAtPath(path);
+        bool changed = false;
+        var type = normalMap ? TextureImporterType.NormalMap : TextureImporterType.Default;
+        bool spark = path.Contains("Spark");
+        if (!spark && ti.textureType != type) { ti.textureType = type; changed = true; }
+        if (spark && !ti.alphaIsTransparency) { ti.alphaIsTransparency = true; ti.wrapMode = TextureWrapMode.Clamp; changed = true; }
+        if (!spark && ti.wrapMode != TextureWrapMode.Repeat) { ti.wrapMode = TextureWrapMode.Repeat; changed = true; }
+        if (changed) ti.SaveAndReimport();
+        return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+    }
+
+    static Material LoadOrCreate(string name, Shader sh)
+    {
+        string path = $"{MatDir}/{name}.mat";
+        var m = AssetDatabase.LoadAssetAtPath<Material>(path);
+        if (m == null)
+        {
+            m = new Material(sh);
+            AssetDatabase.CreateAsset(m, path);
+        }
+        m.shader = sh;
+        return m;
+    }
+
+    public static Material Lit(string name, Color color, float smoothness, float metallic, Texture2D tex = null, Color? emission = null)
+    {
+        var m = LoadOrCreate(name, Shader.Find("Universal Render Pipeline/Lit"));
+        m.SetColor("_BaseColor", color);
+        m.SetFloat("_Smoothness", smoothness);
+        m.SetFloat("_Metallic", metallic);
+        m.SetTexture("_BaseMap", tex);
+        if (emission.HasValue)
+        {
+            m.SetColor("_EmissionColor", emission.Value);
+            m.EnableKeyword("_EMISSION");
+            m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None;
+        }
+        else m.DisableKeyword("_EMISSION");
+        m.enableInstancing = true;
+        EditorUtility.SetDirty(m);
+        return m;
+    }
+
+    public static Material Glow(string name, Color hdr, Texture2D tex = null, float fresnel = 0f)
+    {
+        var m = LoadOrCreate(name, Shader.Find("Lab6/Glow"));
+        m.SetColor("_Color", hdr);
+        m.SetTexture("_MainTex", tex);
+        m.SetFloat("_Fresnel", fresnel);
+        EditorUtility.SetDirty(m);
+        return m;
+    }
+
+    static Mesh SaveMesh(Mesh mesh, string name)
+    {
+        string path = $"{ModelDir}/{name}.asset";
+        var old = AssetDatabase.LoadAssetAtPath<Mesh>(path);
+        mesh.name = name;
+        if (old != null)
+        {
+            EditorUtility.CopySerialized(mesh, old);
+            EditorUtility.SetDirty(old);
+            Object.DestroyImmediate(mesh);
+            return old;
+        }
+        AssetDatabase.CreateAsset(mesh, path);
+        return mesh;
+    }
+
+    static GameObject SavePrefab(GameObject go, string name)
+    {
+        var p = PrefabUtility.SaveAsPrefabAsset(go, $"{PrefabDir}/{name}.prefab");
+        Object.DestroyImmediate(go);
+        return p;
+    }
+
+    // ------------------------------------------------------------------ imported models
+
+    static GameObject Imported(string file)
+    {
+        var go = AssetDatabase.LoadAssetAtPath<GameObject>($"{ImportDir}/{file}.glb");
+        if (go == null) throw new System.Exception($"Missing imported model {file}.glb (is the glTFast package installed?)");
+        return go;
+    }
+
+    static GameObject SpawnUnpacked(GameObject source)
+    {
+        var go = (GameObject)PrefabUtility.InstantiatePrefab(source);
+        if (go == null) go = Object.Instantiate(source);
+        else PrefabUtility.UnpackPrefabInstance(go, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
+        return go;
+    }
+
+    static Bounds WorldBounds(GameObject go)
+    {
+        var rs = go.GetComponentsInChildren<Renderer>();
+        var b = rs[0].bounds;
+        foreach (var r in rs) b.Encapsulate(r.bounds);
+        return b;
+    }
+
+    // Places an imported model under "parent" (which must sit at the origin): rotated, scaled so that the chosen
+    // dimension (axis 0/1/2, or -1 = largest) equals "size", and centred on the parent.
+    static Transform Fit(GameObject source, Transform parent, string name, Vector3 euler, float size, int axis)
+    {
+        var holder = new GameObject(name).transform;
+        holder.SetParent(parent, false);
+        var m = SpawnUnpacked(source);
+        m.name = source.name;
+        m.transform.SetParent(holder, false);
+        m.transform.localPosition = Vector3.zero;
+        // keep the model's own root rotation (glTF exports often store the axis conversion there)
+        m.transform.localRotation = Quaternion.Euler(euler) * source.transform.localRotation;
+        m.transform.localScale = Vector3.one;
+        var b = WorldBounds(m);
+        float dim = axis < 0 ? Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z)) : b.size[axis];
+        m.transform.localScale = Vector3.one * (size / dim);
+        b = WorldBounds(m);
+        m.transform.position -= b.center - holder.position;
+        return holder;
+    }
+
+    static GameObject Part(string name, Transform parent, Mesh mesh, Material mat, Vector3 pos, Vector3 euler, Vector3 scale)
+    {
+        var go = new GameObject(name);
+        go.transform.SetParent(parent, false);
+        go.transform.localPosition = pos;
+        go.transform.localRotation = Quaternion.Euler(euler);
+        go.transform.localScale = scale;
+        go.AddComponent<MeshFilter>().sharedMesh = mesh;
+        var r = go.AddComponent<MeshRenderer>();
+        r.sharedMaterial = mat;
+        r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        return go;
+    }
+
+    static Mesh BuiltIn(PrimitiveType type)
+    {
+        var tmp = GameObject.CreatePrimitive(type);
+        var m = tmp.GetComponent<MeshFilter>().sharedMesh;
+        Object.DestroyImmediate(tmp);
+        return m;
+    }
+
+    static TrailRenderer Trail(GameObject go, Material mat, float time, float width, Color head, Color tail)
+    {
+        var t = go.AddComponent<TrailRenderer>();
+        t.time = time;
+        t.minVertexDistance = 0.2f;
+        t.widthMultiplier = width;
+        t.widthCurve = AnimationCurve.Linear(0f, 1f, 1f, 0f);
+        t.sharedMaterial = mat;
+        t.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        var g = new Gradient();
+        g.SetKeys(new[] { new GradientColorKey(head, 0f), new GradientColorKey(tail, 1f) },
+                  new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(0f, 1f) });
+        t.colorGradient = g;
+        return t;
+    }
+
+    // ------------------------------------------------------------------ player starfighter (X-wing model)
+
+    static GameObject PlayerShip()
+    {
+        var engineGlow = Glow("Player_EngineGlow", new Color(5f, 1.4f, 0.8f), Texture("Assets/Art/UI/Spark.png"));
+        var trailMat = Glow("Player_Trail", new Color(2.5f, 0.8f, 0.5f));
+        var sphere = BuiltIn(PrimitiveType.Sphere);
+
+        var root = new GameObject("PlayerShip");
+        var pivot = new GameObject("Pivot").transform;
+        pivot.SetParent(root.transform, false);
+        var visual = Fit(Imported("XWing"), pivot, "Visual", Vector3.zero, 3.6f, 2);   // nose along +Z, 3.6 m long
+        var b = WorldBounds(visual.gameObject);
+        float w = b.size.x, h = b.size.y, L = b.size.z, zMin = -L / 2f;
+
+        // engines: four nozzles at the back of the wings
+        var trails = new List<TrailRenderer>();
+        foreach (int sx in new[] { 1, -1 })
+            foreach (int sy in new[] { 1, -1 })
+            {
+                var g = Part($"EngineGlow {(sx > 0 ? "R" : "L")}{(sy > 0 ? "U" : "D")}", visual, sphere, engineGlow,
+                             new Vector3(sx * 0.14f * w, sy * 0.2f * h, zMin + 0.02f * L), Vector3.zero, new Vector3(0.36f, 0.36f, 0.16f));
+                trails.Add(Trail(g, trailMat, 0.07f, 0.15f, Color.white, new Color(1f, 0.4f, 0.2f)));
+            }
+
+        // cannon muzzles at the wing tips
+        var cannons = new Transform[4];
+        int n = 0;
+        foreach (int sx in new[] { 1, -1 })
+            foreach (int sy in new[] { 1, -1 })
+            {
+                var c = new GameObject($"Cannon {(sx > 0 ? "R" : "L")}{(sy > 0 ? "U" : "D")}").transform;
+                c.SetParent(visual, false);
+                c.localPosition = new Vector3(sx * 0.44f * w, sy * 0.33f * h, zMin + 0.68f * L);
+                cannons[n++] = c;
+            }
+        // order: 0 RU, 1 RD, 2 LU, 3 LD -> pairs (0,3) and (1,2) are diagonally opposite
+        var ship = root.AddComponent<global::PlayerShip>();
+        ship.pivot = pivot;
+        ship.visual = visual.gameObject;
+        ship.cannons = cannons;
+        ship.trails = trails.ToArray();
+        ship.laserPrefab = AssetDatabase.LoadAssetAtPath<GameObject>($"{PrefabDir}/Laser.prefab");
+        ship.torpedoPrefab = AssetDatabase.LoadAssetAtPath<GameObject>($"{PrefabDir}/Torpedo.prefab");
+
+        // cockpit (first-person view) - pilot's eye inside the canopy
+        var cockpitPrefab = CockpitBuilder.BuildCockpit();
+        if (cockpitPrefab != null)
+        {
+            var k = (GameObject)PrefabUtility.InstantiatePrefab(cockpitPrefab, pivot);
+            k.transform.localPosition = new Vector3(0f, 0.2f * h, -0.11f * L);
+            k.transform.localRotation = Quaternion.identity;
+            k.SetActive(false);
+            ship.cockpit = k.GetComponent<Cockpit>();
+        }
+
+        var a = root.AddComponent<AudioSource>();
+        a.clip = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Audio/Engine.wav");
+        a.loop = true;
+        a.playOnAwake = false;
+        a.spatialBlend = 0f;
+        a.volume = 0.3f;
+
+        return SavePrefab(root, "PlayerShip");
+    }
+
+    // ------------------------------------------------------------------ enemy fighter (TIE model)
+
+    static GameObject Enemy()
+    {
+        var root = new GameObject("EnemyFighter");
+        // the imported model's cockpit window faces -Z; turn it so it flies along +Z (its velocity direction)
+        Fit(Imported("TieFighter"), root.transform, "Visual", new Vector3(0f, 180f, 0f), 3.6f, -1);
+        var glow = Glow("Enemy_EngineGlow", new Color(1.2f, 3.5f, 1.2f), Texture("Assets/Art/UI/Spark.png"));
+        Part("EngineGlow", root.transform, BuiltIn(PrimitiveType.Sphere), glow, new Vector3(0f, 0f, -0.75f), Vector3.zero, new Vector3(0.5f, 0.5f, 0.2f));
+        var e = root.AddComponent<EnemyFighter>();
+        e.radius = 1.7f;
+        return SavePrefab(root, "EnemyFighter");
+    }
+
+    // ------------------------------------------------------------------ asteroids (imported asteroid pack)
+
+    static GameObject[] Asteroids(out Mesh debrisMesh, out Material debrisMaterial)
+    {
+        var src = SpawnUnpacked(Imported("Asteroids"));
+        var renderers = src.GetComponentsInChildren<MeshRenderer>();
+        var list = new List<GameObject>();
+        debrisMesh = null;
+        debrisMaterial = null;
+        float smallest = float.MaxValue;
+        foreach (var r in renderers)
+        {
+            var mf = r.GetComponent<MeshFilter>();
+            if (mf == null || mf.sharedMesh == null) continue;
+            var mesh = mf.sharedMesh;
+            var root = new GameObject("Asteroid" + (list.Count + 1));
+            var child = new GameObject("Mesh");
+            child.transform.SetParent(root.transform, false);
+            child.AddComponent<MeshFilter>().sharedMesh = mesh;
+            child.AddComponent<MeshRenderer>().sharedMaterials = r.sharedMaterials;
+            // normalise to radius 1 around the pivot
+            var mb = mesh.bounds;
+            float s = 2f / Mathf.Max(mb.size.x, Mathf.Max(mb.size.y, mb.size.z));
+            child.transform.localScale = Vector3.one * s;
+            child.transform.localPosition = -mb.center * s;
+            root.AddComponent<Asteroid>();
+            list.Add(SavePrefab(root, root.name));
+            float vol = mb.size.x * mb.size.y * mb.size.z;
+            if (vol < smallest) { smallest = vol; debrisMesh = mesh; debrisMaterial = r.sharedMaterial; }
+        }
+        Object.DestroyImmediate(src);
+        return list.ToArray();
+    }
+
+    // ------------------------------------------------------------------ weapons
+
+    static GameObject Laser()
+    {
+        var root = new GameObject("Laser");
+        var cube = BuiltIn(PrimitiveType.Cube);
+        Part("Beam", root.transform, cube, Glow("Laser", new Color(8f, 0.7f, 0.5f)), Vector3.zero, Vector3.zero, new Vector3(0.09f, 0.09f, 3f));
+        Part("Halo", root.transform, cube, Glow("LaserHalo", new Color(1.2f, 0.12f, 0.08f)), Vector3.zero, Vector3.zero, new Vector3(0.3f, 0.3f, 3.6f));
+        return SavePrefab(root, "Laser");
+    }
+
+    static GameObject Torpedo()
+    {
+        var root = new GameObject("Torpedo");
+        // the imported torpedo's tip points to +Y - rotate it to +Z
+        Fit(Imported("Torpedo"), root.transform, "Visual", new Vector3(90f, 0f, 0f), 0.9f, -1);
+        var glow = Glow("Torpedo_Glow", new Color(1.5f, 3f, 6f), Texture("Assets/Art/UI/Spark.png"));
+        var g = Part("Glow", root.transform, BuiltIn(PrimitiveType.Sphere), glow, new Vector3(0f, 0f, -0.3f), Vector3.zero, Vector3.one * 1.6f);
+        Trail(g, Glow("Torpedo_Trail", new Color(0.8f, 1.6f, 3.5f)), 0.3f, 0.4f, Color.white, new Color(0.3f, 0.5f, 1f));
+        return SavePrefab(root, "Torpedo");
+    }
+
+    // ------------------------------------------------------------------ generated effect meshes
+
+    // Flat-shaded mesh builder (every triangle has its own vertices)
+    class MeshBuilder
+    {
+        public readonly List<Vector3> v = new List<Vector3>();
+        public readonly List<Vector2> uv = new List<Vector2>();
+        public readonly List<int> t = new List<int>();
+
+        public void Triangle(Vector3 a, Vector3 b, Vector3 c)
+        {
+            int i = v.Count;
+            v.Add(a); v.Add(b); v.Add(c);
+            uv.Add(new Vector2(a.x, a.y)); uv.Add(new Vector2(b.x, b.y)); uv.Add(new Vector2(c.x, c.y));
+            t.Add(i); t.Add(i + 1); t.Add(i + 2);
+        }
+
+        public void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d)
+        {
+            Triangle(a, b, c);
+            Triangle(a, c, d);
+        }
+
+        // flips triangles whose normal does not point away from the given reference point
+        public MeshBuilder Orient(System.Func<Vector3, Vector3> centre)
+        {
+            for (int i = 0; i < t.Count; i += 3)
+            {
+                Vector3 a = v[t[i]], b = v[t[i + 1]], c = v[t[i + 2]];
+                Vector3 n = Vector3.Cross(b - a, c - a);
+                Vector3 m = (a + b + c) / 3f;
+                if (Vector3.Dot(n, m - centre(m)) < 0f) (t[i + 1], t[i + 2]) = (t[i + 2], t[i + 1]);
+            }
+            return this;
+        }
+
+        public Mesh Build()
+        {
+            var m = new Mesh();
+            m.SetVertices(v);
+            m.SetUVs(0, uv);
+            m.SetTriangles(t, 0);
+            m.RecalculateNormals();
+            m.RecalculateBounds();
+            return m;
+        }
+    }
+
+    static Mesh Torus(float R, float r, int seg, int sides)
+    {
+        var b = new MeshBuilder();
+        Vector3 P(int i, int j)
+        {
+            float u = i * Mathf.PI * 2f / seg, w = j * Mathf.PI * 2f / sides;
+            float rr = R + r * Mathf.Cos(w);
+            return new Vector3(Mathf.Cos(u) * rr, Mathf.Sin(u) * rr, r * Mathf.Sin(w));
+        }
+        for (int i = 0; i < seg; i++)
+            for (int j = 0; j < sides; j++)
+                b.Quad(P(i, j), P(i, j + 1), P(i + 1, j + 1), P(i + 1, j));
+        var m = b.Orient(p => new Vector3(p.x, p.y, 0f).normalized * R).Build();
+        // smooth analytic normals
+        var v = m.vertices;
+        var nrm = new Vector3[v.Length];
+        for (int k = 0; k < v.Length; k++)
+            nrm[k] = (v[k] - new Vector3(v[k].x, v[k].y, 0f).normalized * R).normalized;
+        m.normals = nrm;
+        return m;
+    }
+
+    static Mesh Crystal()
+    {
+        var b = new MeshBuilder();
+        Vector3 top = new Vector3(0f, 1.2f, 0f), bottom = new Vector3(0f, -1.2f, 0f);
+        var ring = new Vector3[6];
+        for (int i = 0; i < 6; i++)
+        {
+            float a = i * Mathf.PI / 3f;
+            ring[i] = new Vector3(Mathf.Cos(a) * 0.55f, i % 2 == 0 ? 0.12f : -0.12f, Mathf.Sin(a) * 0.55f);
+        }
+        for (int i = 0; i < 6; i++)
+        {
+            int j = (i + 1) % 6;
+            b.Triangle(top, ring[j], ring[i]);
+            b.Triangle(bottom, ring[i], ring[j]);
+        }
+        return b.Orient(_ => Vector3.zero).Build();
+    }
+
+    static GameObject PickupPrefab(string name, Color color, float scale)
+    {
+        var crystal = SaveMesh(Crystal(), "Crystal");
+        var mat = Lit(name + "_Crystal", color * 0.6f, 0.9f, 0.2f, null, color * 2.5f);
+        var halo = Glow(name + "_Halo", color * 1.6f, null, 2.5f);
+        var root = new GameObject(name);
+        Part("Crystal", root.transform, crystal, mat, Vector3.zero, Vector3.zero, Vector3.one * scale);
+        Part("Halo", root.transform, BuiltIn(PrimitiveType.Sphere), halo, Vector3.zero, Vector3.zero, Vector3.one * 2.6f * scale);
+        if (scale >= 1f)
+        {
+            // shield pickup: extra ring
+            Part("Ring", root.transform, SaveMesh(Torus(1.5f, 0.06f, 32, 6), "PickupRing"), Glow(name + "_Ring", color * 3f),
+                 Vector3.zero, new Vector3(90f, 0f, 0f), Vector3.one);
+        }
+        var p = root.AddComponent<Pickup>();
+        p.radius = 1.3f * scale + 0.3f;
+        return SavePrefab(root, name);
+    }
+
+    static GameObject FinishGate()
+    {
+        var neon = Glow("Gate_Neon", new Color(4.5f, 2.4f, 0.8f));
+        var metal = Lit("Gate_Metal", new Color(0.25f, 0.27f, 0.3f), 0.6f, 0.8f);
+        var root = new GameObject("FinishGate");
+        Part("Neon", root.transform, SaveMesh(Torus(10f, 0.28f, 64, 8), "Gate_Neon"), neon, Vector3.zero, Vector3.zero, Vector3.one);
+        Part("Neon Inner", root.transform, SaveMesh(Torus(9.2f, 0.12f, 64, 6), "Gate_Neon2"), neon, new Vector3(0, 0, -0.8f), Vector3.zero, Vector3.one);
+        var frame = Part("Frame", root.transform, SaveMesh(Torus(10.8f, 0.7f, 48, 8), "Gate_Frame"), metal, Vector3.zero, Vector3.zero, Vector3.one);
+        frame.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+        var cube = BuiltIn(PrimitiveType.Cube);
+        for (int i = 0; i < 8; i++)
+        {
+            float a = i * 45f;
+            var m = Part("Module", root.transform, cube, metal, Quaternion.Euler(0, 0, a) * new Vector3(11.5f, 0, 0), new Vector3(0, 0, a),
+                         new Vector3(1.6f, 1.2f, 2.2f));
+            Part("Light", m.transform, cube, neon, new Vector3(0.52f, 0f, 0f), Vector3.zero, new Vector3(0.05f, 0.4f, 0.8f));
+        }
+        return SavePrefab(root, "FinishGate");   // static - it doesn't move or spin
+    }
+
+    // ------------------------------------------------------------------ background planets (Assets/Art/Space/Planets, made by Tools/generate_planets.py)
+
+    public static readonly string[] PlanetNames = { "Forest", "GasGiant", "Desert", "Ice", "Lava", "City" };
+
+    static GameObject[] Planets()
+    {
+        var list = new GameObject[PlanetNames.Length];
+        for (int i = 0; i < PlanetNames.Length; i++) list[i] = BuildPlanet(PlanetNames[i]);
+        return list;
+    }
+
+    static Texture2D PlanetTex(string file, bool normal = false, bool alpha = false, bool clampU = false)
+    {
+        string path = $"Assets/Art/Space/Planets/{file}.png";
+        var ti = (TextureImporter)AssetImporter.GetAtPath(path);
+        if (ti == null) return null;
+        ti.textureType = normal ? TextureImporterType.NormalMap : TextureImporterType.Default;
+        ti.alphaIsTransparency = alpha;
+        ti.wrapModeU = clampU ? TextureWrapMode.Clamp : TextureWrapMode.Repeat;
+        ti.wrapModeV = TextureWrapMode.Clamp;
+        ti.maxTextureSize = 2048;
+        ti.mipmapEnabled = true;
+        ti.textureCompression = TextureImporterCompression.CompressedHQ;
+        ti.SaveAndReimport();
+        return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+    }
+
+    static Material PlanetSurface(string name, Texture2D albedo, Texture2D normal, Texture2D emission, Color emissionHdr)
+    {
+        var m = Lit("Planet_" + name, Color.white, 0.08f, 0f, albedo, emission != null ? emissionHdr : (Color?)null);
+        if (normal != null)
+        {
+            m.SetTexture("_BumpMap", normal);
+            m.SetFloat("_BumpScale", 1f);
+            m.EnableKeyword("_NORMALMAP");
+        }
+        else m.DisableKeyword("_NORMALMAP");
+        if (emission != null) m.SetTexture("_EmissionMap", emission);
+        EditorUtility.SetDirty(m);
+        return m;
+    }
+
+    // URP Lit switched to alpha-blended transparency (clouds, rings)
+    static Material Transparent(string name, Texture2D tex, Color color, bool doubleSided)
+    {
+        var m = Lit(name, color, 0.1f, 0f, tex);
+        m.SetFloat("_Surface", 1f);
+        m.SetFloat("_Blend", 0f);
+        m.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+        m.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+        m.SetFloat("_SrcBlendAlpha", (float)UnityEngine.Rendering.BlendMode.One);
+        m.SetFloat("_DstBlendAlpha", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+        m.SetFloat("_ZWrite", 0f);
+        m.SetFloat("_Cull", doubleSided ? 0f : 2f);
+        m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+        m.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+        m.SetOverrideTag("RenderType", "Transparent");
+        EditorUtility.SetDirty(m);
+        return m;
+    }
+
+    // Flat ring (annulus) in the XZ plane, UV.x = 0 at the inner and 1 at the outer radius
+    static Mesh Annulus(float inner, float outer, int seg)
+    {
+        var v = new List<Vector3>();
+        var uv = new List<Vector2>();
+        var n = new List<Vector3>();
+        var t = new List<int>();
+        for (int i = 0; i <= seg; i++)
+        {
+            float a = i * Mathf.PI * 2f / seg;
+            var d = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a));
+            v.Add(d * inner); uv.Add(new Vector2(0f, 0.5f)); n.Add(Vector3.up);
+            v.Add(d * outer); uv.Add(new Vector2(1f, 0.5f)); n.Add(Vector3.up);
+            if (i < seg)
+            {
+                int k = i * 2;
+                t.AddRange(new[] { k, k + 1, k + 3, k, k + 3, k + 2 });
+            }
+        }
+        var m = new Mesh();
+        m.SetVertices(v);
+        m.SetUVs(0, uv);
+        m.SetNormals(n);
+        m.SetTriangles(t, 0);
+        m.RecalculateBounds();
+        return m;
+    }
+
+    static GameObject BuildPlanet(string name)
+    {
+        var albedo = PlanetTex(name + "_Albedo");
+        var normal = PlanetTex(name + "_Normal", true);
+        var emission = PlanetTex(name + "_Emission");
+        Color emissionHdr = name == "Lava" ? new Color(3f, 3f, 3f) : new Color(1.6f, 1.6f, 1.6f);
+        Color atmosphere = name switch
+        {
+            "Forest" => new Color(0.35f, 0.7f, 1.4f),
+            "GasGiant" => new Color(1.1f, 0.75f, 0.45f),
+            "Desert" => new Color(1.2f, 0.75f, 0.4f),
+            "Ice" => new Color(0.6f, 0.9f, 1.5f),
+            "Lava" => new Color(1.6f, 0.45f, 0.15f),
+            _ => new Color(0.7f, 0.75f, 0.9f),
+        };
+
+        var sphere = BuiltIn(PrimitiveType.Sphere);
+        var root = new GameObject("Planet_" + name);
+        var body = Part("Body", root.transform, sphere, PlanetSurface(name, albedo, normal, emission, emissionHdr),
+                        Vector3.zero, new Vector3(0f, 0f, 12f), Vector3.one * 900f);
+        body.AddComponent<Spinner>().speed = new Vector3(0f, 0.6f, 0f);
+        body.GetComponent<Spinner>().bob = 0f;
+        var clouds = PlanetTex(name + "_Clouds", false, true);
+        if (clouds != null)
+        {
+            var c = Part("Clouds", root.transform, sphere, Transparent("Planet_" + name + "_Clouds", clouds, Color.white, false),
+                         Vector3.zero, new Vector3(0f, 40f, 12f), Vector3.one * 912f);
+            var sp = c.AddComponent<Spinner>();
+            sp.speed = new Vector3(0f, 1.1f, 0f);
+            sp.bob = 0f;
+        }
+        Part("Atmosphere", root.transform, sphere, Glow("Planet_" + name + "_Atmosphere", atmosphere, null, 3.5f),
+             Vector3.zero, Vector3.zero, Vector3.one * 940f);
+        if (name == "GasGiant")
+        {
+            var ringTex = PlanetTex("GasRing", false, true, true);
+            Part("Ring", root.transform, SaveMesh(Annulus(560f, 1050f, 160), "PlanetRing"),
+                 Transparent("Planet_GasRing", ringTex, Color.white, true), Vector3.zero, new Vector3(14f, 0f, 22f), Vector3.one);
+        }
+        return SavePrefab(root, "Planet_" + name);
+    }
+}
