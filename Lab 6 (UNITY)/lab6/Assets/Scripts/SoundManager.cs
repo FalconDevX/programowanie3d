@@ -64,13 +64,23 @@ public class SoundManager : MonoBehaviour
         Settings.Changed += Refresh;
         Refresh();
         PlayMusicFor(UnityEngine.SceneManagement.SceneManager.GetActiveScene().buildIndex);
-        UnityEngine.SceneManagement.SceneManager.activeSceneChanged += (_, s) => PlayMusicFor(s.buildIndex);
+        UnityEngine.SceneManagement.SceneManager.activeSceneChanged += SceneChanged;
     }
 
     void OnDestroy()
     {
-        if (I == this) Settings.Changed -= Refresh;
+        if (I == this)
+        {
+            Settings.Changed -= Refresh;
+            UnityEngine.SceneManagement.SceneManager.activeSceneChanged -= SceneChanged;
+        }
     }
+
+    void SceneChanged(UnityEngine.SceneManagement.Scene from, UnityEngine.SceneManagement.Scene to) => PlayMusicFor(to.buildIndex);
+
+    // the editor keeps static fields between Play sessions (domain reload is off) - start clean every time
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void ResetStatics() => I = null;
 
     void Refresh()
     {
@@ -82,7 +92,11 @@ public class SoundManager : MonoBehaviour
     {
         if (musicSource == null) return;
         var clip = scene == 0 && menuMusic != null ? menuMusic : music;
+        // only one music track at a time: silence anything else still playing the menu theme or the level music
+        foreach (var a in FindObjectsByType<AudioSource>(FindObjectsInactive.Include))
+            if (a != musicSource && a != null && a.isPlaying && (a.clip == music || a.clip == menuMusic)) a.Stop();
         if (musicSource.clip == clip && musicSource.isPlaying) return;
+        musicSource.Stop();
         musicSource.clip = clip;
         musicSource.Play();
     }

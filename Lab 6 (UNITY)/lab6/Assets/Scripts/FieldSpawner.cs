@@ -21,17 +21,17 @@ public class FieldSpawner : MonoBehaviour
     static float DespawnRadius => SpawnRadius + 50f;   // measured from the same forward-shifted centre
     const float DetailRadius = 200f;    // small rocks only exist this close to the ship (invisible further away)
     const float SmallRock = 2.5f;
-    const float RockScale = 1.4f;       // all field rocks are this much bigger than the level's radii
+    const float RockScale = 1.9f;       // all field rocks are this much bigger than the level's radii
     const float StartClear = 40f;       // empty bubble around point A
     const float GateClear = 32f;        // empty bubble around the finish gate B
     public static float ViewDistance => SpawnRadius;
 
     // The ship flies inside an invisible tube along +Z from A to B; the rocks outside it are just scenery.
     // Near the finish the tube narrows into a funnel that leads straight into gate B.
-    public const float TunnelRadius = 150f;
+    public const float TunnelRadius = 380f;
     const float FunnelEndRadius = 8f;     // tube radius at the gate itself (smaller than the gate's 12 m)
-    const float FunnelSlope = 0.35f;      // how fast the funnel widens with distance before the gate
-    const float PickupRadius = 70f;       // pickups stay near the route's axis so they can still be found
+    const float FunnelSlope = 0.55f;      // how fast the funnel widens with distance before the gate
+    const float PickupRadius = 160f;      // pickups stay near the route's axis so they can still be found
 
     // switched off once the level is completed - the ship then flies on freely (hyperspace jump)
     public bool TunnelEnabled { get; set; } = true;
@@ -85,6 +85,35 @@ public class FieldSpawner : MonoBehaviour
             a.poolIndex = prefab;
         }
         return a;
+    }
+
+    // fragments of broken rocks: plain low-poly chunks (the rocks' crudest mesh) reused from a pool
+    readonly Stack<Fragment> fragPool = new Stack<Fragment>();
+
+    Fragment TakeFragment()
+    {
+        Fragment f;
+        while (fragPool.Count > 0)
+        {
+            f = fragPool.Pop();
+            if (f != null) { f.gameObject.SetActive(true); return f; }
+        }
+        var src = asteroidPrefabs[Random.Range(0, asteroidPrefabs.Length)];
+        var lodT = src.transform.Find("LOD2");
+        var mf = lodT != null ? lodT.GetComponent<MeshFilter>() : src.GetComponentInChildren<MeshFilter>();
+        var go = new GameObject("Fragment");
+        go.transform.SetParent(transform, false);
+        var child = new GameObject("Mesh");
+        child.transform.SetParent(go.transform, false);
+        child.transform.localPosition = mf.transform.localPosition;
+        child.transform.localScale = mf.transform.localScale;
+        child.AddComponent<MeshFilter>().sharedMesh = mf.sharedMesh;
+        var r = child.AddComponent<MeshRenderer>();
+        r.sharedMaterial = mf.GetComponent<MeshRenderer>().sharedMaterial;
+        r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        f = go.AddComponent<Fragment>();
+        f.done = x => { x.gameObject.SetActive(false); fragPool.Push(x); };
+        return f;
     }
 
     void ReleaseRock(Asteroid a)
@@ -254,9 +283,9 @@ public class FieldSpawner : MonoBehaviour
         // a giant now and then - the field's landmarks you have to go around
         Vector3 giantPos = Vector3.zero;
         float giantR = 0f;
-        if (R() < 0.05f)
+        if (R() < 0.10f)
         {
-            giantR = Mathf.Lerp(14f, 34f, R());
+            giantR = Mathf.Lerp(18f, 45f, R());
             giantPos = RandomPoint();
             // a giant must never plug the tube - push it sideways so it only towers next to the route
             float clear = TunnelRadius + giantR + 4f;
@@ -272,14 +301,15 @@ public class FieldSpawner : MonoBehaviour
         index++;
 
         // rocks of every size
-        int count = Mathf.RoundToInt(level.density * 0.55f * Mathf.Lerp(0.6f, 1.4f, R()));
+        // fewer but bigger rocks (bigger rocks fill the view - the count is lower so the route stays flyable)
+        int count = Mathf.RoundToInt(level.density * 0.1f * Mathf.Lerp(0.5f, 1.5f, R()));
         for (int i = 0; i < count; i++, index++)
         {
             float t = R();
-            // fewer tiny pebbles: 40 % small, 45 % medium, 15 % large
-            float r = t < 0.40f ? Mathf.Lerp(level.minRadius, level.maxRadius, R() * R())
-                    : t < 0.85f ? Mathf.Lerp(level.maxRadius, level.maxRadius * 2.4f, R())
-                    : Mathf.Lerp(6f, 12f, R());
+            // few but big: 10 % small, 50 % medium, 40 % large
+            float r = t < 0.10f ? Mathf.Lerp(level.minRadius, level.maxRadius, R())
+                    : t < 0.60f ? Mathf.Lerp(level.maxRadius * 1.2f, level.maxRadius * 3f, R())
+                    : Mathf.Lerp(7f, 16f, R());
             r *= RockScale;
             Vector3 p = RandomPoint();
             if (Blocked(p, r)) continue;
@@ -721,15 +751,14 @@ public class FieldSpawner : MonoBehaviour
         for (int i = 0; i < n; i++)
         {
             Vector3 dir = Random.onUnitSphere;
-            var go = Instantiate(asteroidPrefabs[Random.Range(0, asteroidPrefabs.Length)],
-                                 c + dir * r * Random.Range(0.15f, 0.4f), Random.rotation, transform);
-            var rock = go.GetComponent<Asteroid>();
-            if (rock) Destroy(rock);   // fragments are pure visuals - no collisions, no scoring
+            var frag = TakeFragment();
+            var go = frag.gameObject;
+            go.transform.SetPositionAndRotation(c + dir * r * Random.Range(0.15f, 0.4f), Random.rotation);
             float size = r * Random.Range(0.3f, 0.5f);
             go.transform.localScale = new Vector3(Random.Range(0.85f, 1.15f), Random.Range(0.75f, 1f), Random.Range(0.85f, 1.15f)) * size;
             float speed = Random.Range(1.5f, 3.5f) * Mathf.Pow(r, 0.3f);
             float spin = Random.Range(4f, 12f);
-            go.AddComponent<Fragment>().Init(dir * speed, spin, Random.Range(2.5f, 3.2f));
+            frag.Init(dir * speed, spin, Random.Range(2.5f, 3.2f));
         }
     }
 

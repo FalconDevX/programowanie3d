@@ -478,6 +478,36 @@ public static class ProjectBuilder
         return cg;
     }
 
+    // settings panel (menu and in-game pause menu share it); close = what the CLOSE button does
+    static CanvasGroup SettingsUi(Transform parent, UnityAction close)
+    {
+        var sp = Panel(parent, "Panel Settings", new Vector2(0, -20), new Vector2(1100, 760), "SETTINGS");
+        var u = sp.gameObject.AddComponent<SettingsPanel>();
+        float ry = 236f, dy = -54f;
+        (u.master, u.masterValue) = SliderRow(sp.transform, "Master volume", ry, 0f, 1f); ry += dy;
+        (u.music, u.musicValue) = SliderRow(sp.transform, "Music", ry, 0f, 1f); ry += dy;
+        (u.sfx, u.sfxValue) = SliderRow(sp.transform, "Sound effects", ry, 0f, 1f); ry += dy;
+        (u.sensitivity, u.sensitivityValue) = SliderRow(sp.transform, "Mouse sensitivity", ry, 0.4f, 2.5f); ry += dy;
+        Label(sp.transform, "Label Quality", "Graphics quality", 30, TextColor, new Vector2(-250f, ry), new Vector2(420f, 50f));
+        TextButton(sp.transform, "<", new Vector2(-15f, ry), new Vector2(60f, 50f), 34, u.QualityPrev, TextAnchor.MiddleCenter);
+        u.qualityText = Label(sp.transform, "Quality", "HIGH", 30, TextColor, new Vector2(150f, ry), new Vector2(200f, 50f), TextAnchor.MiddleCenter, true);
+        TextButton(sp.transform, ">", new Vector2(315f, ry), new Vector2(60f, 50f), 34, u.QualityNext, TextAnchor.MiddleCenter);
+        ry += dy;
+        Label(sp.transform, "Label View", "Asteroid view distance", 30, TextColor, new Vector2(-250f, ry), new Vector2(420f, 50f));
+        TextButton(sp.transform, "<", new Vector2(-15f, ry), new Vector2(60f, 50f), 34, u.ViewPrev, TextAnchor.MiddleCenter);
+        u.viewText = Label(sp.transform, "View", "NORMAL", 30, TextColor, new Vector2(150f, ry), new Vector2(200f, 50f), TextAnchor.MiddleCenter, true);
+        TextButton(sp.transform, ">", new Vector2(315f, ry), new Vector2(60f, 50f), 34, u.ViewNext, TextAnchor.MiddleCenter);
+        ry += dy;
+        u.fullscreen = ToggleRow(sp.transform, "Fullscreen", ry); ry += dy;
+        u.cockpit = ToggleRow(sp.transform, "Cockpit view  (V)", ry); ry += dy;
+        u.invertY = ToggleRow(sp.transform, "Invert mouse Y", ry); ry += dy;
+        u.fps = ToggleRow(sp.transform, "FPS counter", ry);
+        TextButton(sp.transform, "DEFAULTS", new Vector2(-280, -320), new Vector2(300, 60), 34, u.ResetDefaults, TextAnchor.MiddleCenter);
+        TextButton(sp.transform, "CLOSE", new Vector2(280, -320), new Vector2(300, 60), 34, close, TextAnchor.MiddleCenter);
+
+        return sp;
+    }
+
     static (Slider, Text) SliderRow(Transform parent, string caption, float y, float min, float max)
     {
         Label(parent, "Label " + caption, caption, 30, TextColor, new Vector2(-250f, y), new Vector2(420f, 50f));
@@ -636,29 +666,7 @@ public static class ProjectBuilder
         menu.bestScores = bests;
 
         // ---- settings panel
-        var sp = Panel(c.transform, "Panel Settings", new Vector2(0, -20), new Vector2(1100, 760), "SETTINGS");
-        var u = sp.gameObject.AddComponent<SettingsPanel>();
-        float ry = 236f, dy = -54f;
-        (u.master, u.masterValue) = SliderRow(sp.transform, "Master volume", ry, 0f, 1f); ry += dy;
-        (u.music, u.musicValue) = SliderRow(sp.transform, "Music", ry, 0f, 1f); ry += dy;
-        (u.sfx, u.sfxValue) = SliderRow(sp.transform, "Sound effects", ry, 0f, 1f); ry += dy;
-        (u.sensitivity, u.sensitivityValue) = SliderRow(sp.transform, "Mouse sensitivity", ry, 0.4f, 2.5f); ry += dy;
-        Label(sp.transform, "Label Quality", "Graphics quality", 30, TextColor, new Vector2(-250f, ry), new Vector2(420f, 50f));
-        TextButton(sp.transform, "<", new Vector2(-15f, ry), new Vector2(60f, 50f), 34, u.QualityPrev, TextAnchor.MiddleCenter);
-        u.qualityText = Label(sp.transform, "Quality", "HIGH", 30, TextColor, new Vector2(150f, ry), new Vector2(200f, 50f), TextAnchor.MiddleCenter, true);
-        TextButton(sp.transform, ">", new Vector2(315f, ry), new Vector2(60f, 50f), 34, u.QualityNext, TextAnchor.MiddleCenter);
-        ry += dy;
-        Label(sp.transform, "Label View", "Asteroid view distance", 30, TextColor, new Vector2(-250f, ry), new Vector2(420f, 50f));
-        TextButton(sp.transform, "<", new Vector2(-15f, ry), new Vector2(60f, 50f), 34, u.ViewPrev, TextAnchor.MiddleCenter);
-        u.viewText = Label(sp.transform, "View", "NORMAL", 30, TextColor, new Vector2(150f, ry), new Vector2(200f, 50f), TextAnchor.MiddleCenter, true);
-        TextButton(sp.transform, ">", new Vector2(315f, ry), new Vector2(60f, 50f), 34, u.ViewNext, TextAnchor.MiddleCenter);
-        ry += dy;
-        u.fullscreen = ToggleRow(sp.transform, "Fullscreen", ry); ry += dy;
-        u.cockpit = ToggleRow(sp.transform, "Cockpit view  (V)", ry); ry += dy;
-        u.invertY = ToggleRow(sp.transform, "Invert mouse Y", ry); ry += dy;
-        u.fps = ToggleRow(sp.transform, "FPS counter", ry);
-        TextButton(sp.transform, "DEFAULTS", new Vector2(-280, -320), new Vector2(300, 60), 34, u.ResetDefaults, TextAnchor.MiddleCenter);
-        TextButton(sp.transform, "CLOSE", new Vector2(280, -320), new Vector2(300, 60), 34, menu.Close, TextAnchor.MiddleCenter);
+        var sp = SettingsUi(c.transform, menu.Close);
 
         menu.panels = new[] { lp, sp };
 
@@ -773,11 +781,13 @@ public static class ProjectBuilder
 
         // ---- pause panel
         var pp = Panel(c.transform, "Panel Pause", Vector2.zero, new Vector2(560, 520), "PAUSED");
-        TextButton(pp.transform, "RESUME", new Vector2(0, 90), new Vector2(440, 64), 44, gm.Resume);
-        TextButton(pp.transform, "RESTART", new Vector2(0, 20), new Vector2(440, 64), 44, gm.Restart);
-        TextButton(pp.transform, "MAIN MENU", new Vector2(0, -50), new Vector2(440, 64), 44, gm.MainMenu);
+        TextButton(pp.transform, "RESUME", new Vector2(0, 110), new Vector2(440, 64), 44, gm.Resume);
+        TextButton(pp.transform, "RESTART", new Vector2(0, 40), new Vector2(440, 64), 44, gm.Restart);
+        TextButton(pp.transform, "SETTINGS", new Vector2(0, -30), new Vector2(440, 64), 44, gm.OpenSettings);
+        TextButton(pp.transform, "MAIN MENU", new Vector2(0, -100), new Vector2(440, 64), 44, gm.MainMenu);
         Label(pp.transform, "Hint", "ESC  resume   ·   V  cockpit view", 22, Dim, new Vector2(0, -190), new Vector2(480, 36), TextAnchor.MiddleCenter);
         gm.pausePanel = pp;
+        gm.settingsPanel = SettingsUi(c.transform, gm.CloseSettings);
 
         // ---- level complete panel
         var cp = Panel(c.transform, "Panel Complete", Vector2.zero, new Vector2(900, 560), "LEVEL COMPLETE");

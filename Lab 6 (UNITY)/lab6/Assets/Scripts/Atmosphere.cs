@@ -255,10 +255,10 @@ public class Atmosphere : MonoBehaviour
         main.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
         Color tint = warm ? new Color(0.75f, 0.58f, 0.38f) : new Color(0.55f, 0.75f, 0.82f);
         main.startColor = new ParticleSystem.MinMaxGradient(new Color(tint.r, tint.g, tint.b, 0.05f), new Color(tint.r, tint.g, tint.b, 0.12f));
-        main.maxParticles = 140;
+        main.maxParticles = 70;
         main.prewarm = false;
         var em = mist.emission;
-        em.rateOverTime = 5f;
+        em.rateOverTime = 3f;
         var sh = mist.shape;
         sh.shapeType = ParticleSystemShapeType.Box;
         sh.scale = new Vector3(520f, 300f, 340f);

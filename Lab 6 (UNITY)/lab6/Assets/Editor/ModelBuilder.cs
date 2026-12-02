@@ -313,7 +313,7 @@ public static class ModelBuilder
                 var halo = Part("EngineHalo " + id, visual, quad, haloMat, e + new Vector3(0f, 0f, -0.05f), Vector3.zero, Vector3.one * nozzle * 3.6f);
                 halos.Add(halo.GetComponent<Renderer>());
                 exhausts.Add(Exhaust("EngineExhaust " + id, visual, e + new Vector3(0f, 0f, -0.02f), nozzle, exhaustMat));
-                trails.Add(Trail(core, trailMat, 0.07f, 0.1f, Color.white, new Color(1f, 0.4f, 0.2f)));
+                // (no trail renderers any more - the particle exhaust is the flame)
             }
         var fx = visual.gameObject.AddComponent<EngineFX>();
         fx.cores = cores.ToArray();
@@ -462,7 +462,7 @@ public static class ModelBuilder
                 return r;
             }
             var r0 = Lod("Mesh", mesh, true);
-            var r1 = Lod("LOD1", lod1, true);
+            var r1 = Lod("LOD1", lod1, false);   // only the close-up mesh casts shadows
             var r2 = Lod("LOD2", lod2, false);
             // full detail only close up / big on screen, simplified further out, crude + no shadows far away
             var group = root.AddComponent<LODGroup>();
@@ -639,6 +639,14 @@ public static class ModelBuilder
         var root = new GameObject(name);
         Part("Crystal", root.transform, crystal, mat, Vector3.zero, Vector3.zero, Vector3.one * scale);
         Part("Halo", root.transform, BuiltIn(PrimitiveType.Sphere), halo, Vector3.zero, Vector3.zero, Vector3.one * 2.6f * scale);
+        if (name == "PickupCrystal")
+        {
+            // nitro: a glowing fuel-can symbol on the front of the crystal, always turned to the player
+            var icon = Part("Fuel Icon", root.transform, BuiltIn(PrimitiveType.Quad),
+                            Glow(name + "_FuelIcon", new Color(2.6f, 3.4f, 4f), FxTex("Assets/Art/FX/FuelIcon.png")),
+                            Vector3.zero, Vector3.zero, Vector3.one * 1.15f * scale);
+            icon.AddComponent<FaceCamera>().offset = 0.75f * scale;
+        }
         if (scale >= 1f)
         {
             // shield pickup: extra ring

@@ -34,6 +34,7 @@ public class GameManager : MonoBehaviour
 
     [Header("Panels")]
     public CanvasGroup pausePanel;
+    public CanvasGroup settingsPanel;   // opened from the pause menu
     public CanvasGroup completePanel;
     public Text completeTitle, completeStats, nextButtonText;
 
@@ -132,6 +133,7 @@ public class GameManager : MonoBehaviour
 
         levelText.text = GameState.tutorial ? "TRAINING  ·  FLIGHT SCHOOL" : $"LEVEL {GameState.level + 1}/{Levels.All.Length}  ·  {level.name}";
         ShowPanel(pausePanel, false);
+        ShowPanel(settingsPanel, false);
         ShowPanel(completePanel, false);
         countdownText.text = "";
         messageText.text = "";
@@ -192,7 +194,8 @@ public class GameManager : MonoBehaviour
         {
             if (kb.escapeKey.wasPressedThisFrame)
             {
-                if (State == GameStateKind.Paused) Resume();
+                if (settingsPanel != null && settingsPanel.gameObject.activeSelf) CloseSettings();
+                else if (State == GameStateKind.Paused) Resume();
                 else if (State == GameStateKind.Playing || State == GameStateKind.Countdown) Pause();
             }
             if (kb.vKey.wasPressedThisFrame && State != GameStateKind.Paused && State != GameStateKind.Completed)
@@ -207,7 +210,8 @@ public class GameManager : MonoBehaviour
         if (State == GameStateKind.Playing)
         {
             raceTime += Time.deltaTime;
-            if ((player.transform.position - gatePos).magnitude < GateRadius || player.Z >= gatePos.z) Complete();   // the tube funnels into the gate
+            // the tube funnels into the gate on a level; in training (no tube) you have to fly through it
+            if ((player.transform.position - gatePos).magnitude < GateRadius || (!GameState.tutorial && player.Z >= gatePos.z)) Complete();   // the tube funnels into the gate
         }
 
         // warning at the edge of the asteroid field
@@ -702,6 +706,18 @@ public class GameManager : MonoBehaviour
         Time.timeScale = 1f;
         LockCursor(true);
         ShowPanel(pausePanel, false);
+    }
+
+    public void OpenSettings()
+    {
+        ShowPanel(pausePanel, false);
+        ShowPanel(settingsPanel, true);
+    }
+
+    public void CloseSettings()
+    {
+        ShowPanel(settingsPanel, false);
+        ShowPanel(pausePanel, true);
     }
 
     public void Restart()

@@ -16,6 +16,7 @@ public class Asteroid : MonoBehaviour
     public void SetScenery(bool scenery)
     {
         if (lod != null) lod.ForceLOD(scenery ? 2 : -1);
+        enabled = !scenery;   // far scenery doesn't need its slow spin - thousands of Update calls saved
     }
     float appear;
     Vector3 targetScale;

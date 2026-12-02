@@ -21,7 +21,7 @@ Shader "Lab6/GodRays"
             float4 _GodRaySun;     // xy sun in viewport, z strength (0 = off), w decay per sample
             float4 _GodRayColor;
 
-            #define SAMPLES 40
+            #define SAMPLES 28
 
             half4 Frag(Varyings input) : SV_Target
             {

@@ -76,6 +76,9 @@ public class Tutorial : MonoBehaviour
         t.game = g;
         t.ship = p;
         t.field = f;
+        // no invisible flight tube in the training sector - it held the ship back at its edge, which felt like
+        // the steering locking up; the lessons are placed ahead of the ship wherever it flies
+        if (f != null) f.TunnelEnabled = false;
         if (!t.BuildHologram()) { Destroy(t.gameObject); return null; }
         t.BuildUi(canvas, font);
         return t;
@@ -234,10 +237,11 @@ public class Tutorial : MonoBehaviour
     Mesh rayMesh;
     Color[] rayColors;
     float[] rayBase, raySeed;
+    float rayLevel = 1f;   // all rays fade with the hologram
 
     void RayFan(Transform stage, Shader shader, Vector3 fwd, float rTop, float top)
     {
-        const int N = 48;
+        const int N = 96;
         Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
         var v = new Vector3[N * 4];
         var uv = new Vector2[N * 4];
@@ -250,7 +254,7 @@ public class Tutorial : MonoBehaviour
             float t = (i + Random.Range(-0.4f, 0.4f)) / (N - 1f) * 2f - 1f;          // -1..1 across the fan
             float x = t * rTop * 2.1f;
             float yTop = top + Random.Range(0.02f, 0.14f);                              // some reach well into the figure
-            float w0 = Random.Range(0.0006f, 0.0016f), w1 = Random.Range(0.003f, 0.013f);
+            float w0 = Random.Range(0.0004f, 0.0012f), w1 = Random.Range(0.002f, 0.01f);
             Vector3 b = Vector3.up * 0.003f + right * Random.Range(-0.002f, 0.002f);
             Vector3 e = Vector3.up * yTop + right * x;
             Vector3 dir = (e - b).normalized;
@@ -284,7 +288,7 @@ public class Tutorial : MonoBehaviour
         if (rayMesh == null) return;
         for (int i = 0; i < rayBase.Length; i++)
         {
-            float f = rayBase[i] * (0.55f + 0.45f * Mathf.PerlinNoise(time * 6f + raySeed[i], raySeed[i]));
+            float f = rayBase[i] * rayLevel * (0.55f + 0.45f * Mathf.PerlinNoise(time * 6f + raySeed[i], raySeed[i]));
             if (glitching && ((int)(raySeed[i] * 10f + time * 30f) % 3 == 0)) f *= 0.2f;
             var c = new Color(1f, 1f, 1f, f);
             int o = i * 4;
@@ -483,12 +487,12 @@ public class Tutorial : MonoBehaviour
 
         if (doneTime >= 0f)
         {
-            visible = Mathf.MoveTowards(visible, 0f, Time.deltaTime * 1.5f);
+            visible = Mathf.MoveTowards(visible, 0f, Time.deltaTime * 0.7f);
             if (visible <= 0f && Time.time > doneTime + 1f) { Destroy(gameObject); return; }
         }
         else if (live)
         {
-            visible = Mathf.MoveTowards(visible, 1f, Time.deltaTime * 2f);
+            visible = Mathf.MoveTowards(visible, 1f, Time.deltaTime * 0.6f);
             Track();
             if (step < 0) Next();
             else
@@ -579,11 +583,12 @@ public class Tutorial : MonoBehaviour
     bool AllGone()
     {
         if (ship == null) return false;
-        float z = ship.transform.position.z;
+        Vector3 p = ship.transform.position;
+        Vector3 f = ship.Velocity.sqrMagnitude > 1f ? ship.Velocity.normalized : Vector3.forward;
         foreach (var t in targets)
         {
             var c = t as Component;
-            if (c != null && c.transform.position.z > z - 5f) return false;
+            if (c != null && Vector3.Dot(c.transform.position - p, f) > -5f) return false;   // still ahead of the ship
         }
         return true;
     }
@@ -592,13 +597,8 @@ public class Tutorial : MonoBehaviour
     {
         Vector3 p = ship.transform.position;
         Vector3 f = ship.Velocity.sqrMagnitude > 1f ? ship.Velocity.normalized : Vector3.forward;
-        if (f.z < 0.6f) f = (f + Vector3.forward).normalized;
-        Vector3 q = p + f * dist + new Vector3(Random.Range(-spread, spread), Random.Range(-spread, spread) * 0.6f, Random.Range(-spread, spread) * 0.5f);
-        // keep it inside the tube, well away from its wall
-        Vector2 r = new Vector2(q.x, q.y);
-        float max = FieldSpawner.TunnelRadius * 0.7f;
-        if (r.magnitude > max) { r = r.normalized * max; q.x = r.x; q.y = r.y; }
-        return q;
+
+        return p + f * dist + new Vector3(Random.Range(-spread, spread), Random.Range(-spread, spread) * 0.6f, Random.Range(-spread, spread) * 0.5f);
     }
 
     void Spawn()
@@ -631,7 +631,7 @@ public class Tutorial : MonoBehaviour
                 targets.Add(field.SpawnPickup(Ahead(130f, 0f), true));
                 break;
             case Need.Gate:
-                game.MoveGate(new Vector3(0f, 0f, ship.transform.position.z + 520f));
+                game.MoveGate(Ahead(520f, 0f));
                 break;
         }
         targetsAtStart = targets.Count;
@@ -642,7 +642,12 @@ public class Tutorial : MonoBehaviour
     void Animate()
     {
         float dt = Time.deltaTime;
-        panel.alpha = Mathf.SmoothStep(0f, 1f, visible);
+        // the figure builds up from the bottom (and dissolves from the top down when the transmission ends);
+        // the light rays come first and go last
+        float k = Mathf.SmoothStep(0f, 1f, visible);
+        panel.alpha = Mathf.Clamp01(visible * 4f);
+        holo.SetFloat("_Reveal", Mathf.Lerp(-0.05f, figureTop + 0.05f, Mathf.Clamp01((k - 0.15f) / 0.85f)));
+        rayLevel = Mathf.Clamp01(visible * 3f);
 
         // subtitle types out with the speech
         if (step >= 0 && step < Script.Length)
@@ -726,7 +731,7 @@ public class Tutorial : MonoBehaviour
         if (beamMat != null)
         {
             float flick = 0.85f + 0.15f * Mathf.PerlinNoise(Time.time * 7f, 0.5f) - (on ? Random.Range(0f, 0.4f) : 0f);
-            beamMat.SetColor("_Color", new Color(0.9f, 2.1f, 3.2f, 1f) * flick);
+            beamMat.SetColor("_Color", new Color(0.9f, 2.1f, 3.2f, 1f) * flick * rayLevel);
         }
     }
 }
