@@ -35,3 +35,5 @@ lab6_menushot.flag
 lab6_play.flag
 lab6_planets.flag
 **/__pycache__/
+**/Recording/
+lab6_record.flag
