@@ -8,6 +8,15 @@ public class Asteroid : MonoBehaviour
     public bool background;        // decoration outside the flight corridor (no collisions)
     public Vector3 spin;           // degrees / s
     [System.NonSerialized] public int poolIndex = -1;   // field rock from the pool (-1 = one-off, destroyed normally)
+    LODGroup lod;
+
+    void Awake() => lod = GetComponent<LODGroup>();
+
+    // scenery rocks outside the flight tube: always the crudest mesh (they are far / never touched)
+    public void SetScenery(bool scenery)
+    {
+        if (lod != null) lod.ForceLOD(scenery ? 2 : -1);
+    }
     float appear;
     Vector3 targetScale;
 

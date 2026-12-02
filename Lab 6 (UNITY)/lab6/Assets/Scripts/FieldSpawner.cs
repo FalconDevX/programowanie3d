@@ -351,6 +351,7 @@ public class FieldSpawner : MonoBehaviour
         owner[go] = list;
         a.Init(r, false);
         a.ShowInstantly();   // field rocks appear at full size (no visible "growing")
+        a.SetScenery(Radial(pos) > TunnelRadius + r + 10f);
         asteroids.Add(a);
         list.Add(go);
         ids[go] = id;

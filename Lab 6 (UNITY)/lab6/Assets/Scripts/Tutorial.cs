@@ -37,7 +37,7 @@ public class Tutorial : MonoBehaviour
     };
 
     const int HoloLayer = 30;
-    const float BeamHeight = 0.09f;   // gap between the projector and the bottom of the figure
+    const float BeamHeight = 0.17f;   // gap between the projector and the bottom of the figure
     const float CharsPerSecond = 15f;
     static readonly Vector3 StagePos = new Vector3(0f, -3000f, 0f);
 
@@ -166,10 +166,10 @@ public class Tutorial : MonoBehaviour
         data.renderPostProcessing = false;
         data.renderShadows = false;
         cam.aspect = 512f / 704f;
-        float size = Mathf.Max(b.size.y, b.size.x / cam.aspect) * 1.06f;
+        float size = Mathf.Max(b.size.y, b.size.x / cam.aspect) * 1.2f;   // room for the head's sway / nods
         float dist = size * 0.5f / Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad);
         Vector3 target = b.center;
-        camGo.transform.position = target + fwd * dist + Vector3.up * dist * 0.06f;
+        camGo.transform.position = target + fwd * dist + Vector3.up * dist * 0.02f;
         camGo.transform.LookAt(target);
 
         // no light shafts in the hologram's own picture (they would light up its whole background)
@@ -276,7 +276,7 @@ public class Tutorial : MonoBehaviour
             for (int x = 0; x < W; x++)
             {
                 float v = y / (H - 1f);
-                float s = 0.12f + 0.88f * Mathf.Pow(streak[x], 7f);
+                float s = 0.18f + 0.82f * Mathf.Pow(streak[x], 6f);
                 float c = s * (0.12f + 0.9f * Mathf.Pow(1f - v, 2.2f)) * Mathf.SmoothStep(0f, 1f, (1f - v) / 0.15f);
                 px[y * W + x] = new Color(c, c, c, 1f);
             }
@@ -642,7 +642,7 @@ public class Tutorial : MonoBehaviour
         if (beamMat != null)
         {
             float flick = 0.85f + 0.15f * Mathf.PerlinNoise(Time.time * 7f, 0.5f) - (on ? Random.Range(0f, 0.4f) : 0f);
-            beamMat.SetColor("_Color", new Color(0.35f, 0.8f, 1.2f, 1f) * flick);
+            beamMat.SetColor("_Color", new Color(0.9f, 2.1f, 3.2f, 1f) * flick);
         }
     }
 }

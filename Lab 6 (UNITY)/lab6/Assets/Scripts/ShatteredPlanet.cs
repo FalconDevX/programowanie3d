@@ -104,8 +104,10 @@ public class ShatteredPlanet : MonoBehaviour
                     size = R * Mathf.Lerp(0.07f, 0.02f, t) * Mathf.Lerp(0.6f, 1.2f, Rnd());
                 }
                 var src = rockPrefabs[rng.Next(rockPrefabs.Length)];
-                var mf = src.GetComponentInChildren<MeshFilter>();
-                var mr = src.GetComponentInChildren<MeshRenderer>();
+                // far-away chunks: the medium-detail mesh is plenty
+                var lodT = src.transform.Find("LOD1");
+                var mf = lodT != null ? lodT.GetComponent<MeshFilter>() : src.GetComponentInChildren<MeshFilter>();
+                var mr = lodT != null ? lodT.GetComponent<MeshRenderer>() : src.GetComponentInChildren<MeshRenderer>();
                 if (mf == null || mr == null) continue;
                 var go = new GameObject("Chunk");
                 go.transform.SetParent(transform, false);

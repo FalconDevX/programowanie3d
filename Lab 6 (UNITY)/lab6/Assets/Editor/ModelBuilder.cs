@@ -431,18 +431,11 @@ public static class ModelBuilder
         debrisMaterial = null;
         for (int i = 1; File.Exists($"{RockDir}/Rock{i}.obj"); i++)
         {
-            var mi = (ModelImporter)AssetImporter.GetAtPath($"{RockDir}/Rock{i}.obj");
-            if (mi != null && (mi.materialImportMode != ModelImporterMaterialImportMode.None || mi.importNormals != ModelImporterNormals.Import))
-            {
-                mi.materialImportMode = ModelImporterMaterialImportMode.None;
-                mi.importNormals = ModelImporterNormals.Import;
-                mi.importAnimation = false;
-                mi.SaveAndReimport();
-            }
-            Mesh mesh = null;
-            foreach (var o in AssetDatabase.LoadAllAssetsAtPath($"{RockDir}/Rock{i}.obj"))
-                if (o is Mesh m) { mesh = m; break; }
+            Mesh mesh = RockMesh($"{RockDir}/Rock{i}.obj");
             if (mesh == null) continue;
+            // lower-detail versions (Blender-decimated: ~1800 and ~300 triangles)
+            Mesh lod1 = RockMesh($"{RockDir}/Rock{i}_LOD1.obj") ?? mesh;
+            Mesh lod2 = RockMesh($"{RockDir}/Rock{i}_LOD2.obj") ?? lod1;
 
             var albedo = RockTex($"{RockDir}/Rock{i}_Albedo.png", false);
             var normal = RockTex($"{RockDir}/Rock{i}_Normal.png", true);
@@ -454,20 +447,50 @@ public static class ModelBuilder
             EditorUtility.SetDirty(mat);
 
             var root = new GameObject("Asteroid" + i);
-            var child = new GameObject("Mesh");
-            child.transform.SetParent(root.transform, false);
-            child.AddComponent<MeshFilter>().sharedMesh = mesh;
-            child.AddComponent<MeshRenderer>().sharedMaterial = mat;
             var mb = mesh.bounds;
             float s = 2f / Mathf.Max(mb.size.x, Mathf.Max(mb.size.y, mb.size.z));
-            child.transform.localScale = Vector3.one * s;
-            child.transform.localPosition = -mb.center * s;
+            Renderer Lod(string name, Mesh m, bool shadows)
+            {
+                var child = new GameObject(name);
+                child.transform.SetParent(root.transform, false);
+                child.AddComponent<MeshFilter>().sharedMesh = m;
+                var r = child.AddComponent<MeshRenderer>();
+                r.sharedMaterial = mat;
+                r.shadowCastingMode = shadows ? UnityEngine.Rendering.ShadowCastingMode.On : UnityEngine.Rendering.ShadowCastingMode.Off;
+                child.transform.localScale = Vector3.one * s;
+                child.transform.localPosition = -mb.center * s;
+                return r;
+            }
+            var r0 = Lod("Mesh", mesh, true);
+            var r1 = Lod("LOD1", lod1, true);
+            var r2 = Lod("LOD2", lod2, false);
+            // full detail only close up / big on screen, simplified further out, crude + no shadows far away
+            var group = root.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(0.10f, new[] { r0 }), new LOD(0.025f, new[] { r1 }), new LOD(0.0015f, new[] { r2 }) });
+            group.fadeMode = LODFadeMode.None;
+            group.RecalculateBounds();
             root.AddComponent<Asteroid>();
             list.Add(SavePrefab(root, root.name));
-            if (debrisMesh == null) { debrisMesh = mesh; debrisMaterial = mat; }
+            if (debrisMesh == null) { debrisMesh = lod2; debrisMaterial = mat; }
         }
         for (int i = list.Count + 1; i <= 20; i++) AssetDatabase.DeleteAsset($"{PrefabDir}/Asteroid{i}.prefab");
         return list.ToArray();
+    }
+
+    static Mesh RockMesh(string path)
+    {
+        var mi = AssetImporter.GetAtPath(path) as ModelImporter;
+        if (mi == null) return null;
+        if (mi.materialImportMode != ModelImporterMaterialImportMode.None || mi.importNormals != ModelImporterNormals.Import)
+        {
+            mi.materialImportMode = ModelImporterMaterialImportMode.None;
+            mi.importNormals = ModelImporterNormals.Import;
+            mi.importAnimation = false;
+            mi.SaveAndReimport();
+        }
+        foreach (var o in AssetDatabase.LoadAllAssetsAtPath(path))
+            if (o is Mesh m) return m;
+        return null;
     }
 
     static Texture2D RockTex(string path, bool normal)
