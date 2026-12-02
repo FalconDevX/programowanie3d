@@ -6,12 +6,14 @@ Shader "Lab6/HoloBeam"
     {
         _MainTex ("Texture", 2D) = "white" {}
         _Color ("Colour", Color) = (0.4, 0.85, 1.2, 1)
+        [Enum(UnityEngine.Rendering.CompareFunction)] _ZTest ("ZTest", Float) = 4
     }
     SubShader
     {
         Tags { "Queue" = "Transparent" "RenderType" = "Transparent" "IgnoreProjector" = "True" "PreviewType" = "Plane" }
         Blend One One
         ZWrite Off
+        ZTest [_ZTest]
         Cull Off
         Pass
         {

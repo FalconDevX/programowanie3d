@@ -206,6 +206,7 @@ public class Tutorial : MonoBehaviour
         if (beamShader == null) return;
 
         beamMat = new Material(beamShader) { name = "Projector Beam" };
+        beamMat.SetFloat("_ZTest", (float)UnityEngine.Rendering.CompareFunction.Always);   // light over the figure
         beamMat.mainTexture = BeamTexture();
         float top = BeamHeight + 0.01f;
         float rTop = Mathf.Min(figure.extents.x, 0.2f) * 0.55f;
@@ -275,6 +276,8 @@ public class Tutorial : MonoBehaviour
         go.AddComponent<MeshFilter>().sharedMesh = rayMesh;
         var r = go.AddComponent<MeshRenderer>();
         var m = new Material(shader) { name = "Ray Fan" };
+        m.SetFloat("_ZTest", (float)UnityEngine.Rendering.CompareFunction.Always);   // the rays shine over the figure
+        m.renderQueue = 3100;
         m.mainTexture = RayTexture();
         m.SetColor("_Color", new Color(0.8f, 1.9f, 3f, 1f));
         r.sharedMaterial = m;
