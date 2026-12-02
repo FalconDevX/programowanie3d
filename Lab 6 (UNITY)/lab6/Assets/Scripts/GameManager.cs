@@ -55,6 +55,7 @@ public class GameManager : MonoBehaviour
 
     // race from A (start, origin) to B (finish gate)
     Vector3 gatePos;
+    TunnelWall tunnelWall;
     float raceTime, startDist;
     const float GateRadius = 12f;
     RectTransform bMarker, bArrow;
@@ -119,7 +120,7 @@ public class GameManager : MonoBehaviour
         CreateGateMarker();
         CreateLeadMarker();
         CreateNitroBar();
-        TunnelWall.Create(player, field, Effects.I != null ? Effects.I.particleMaterial : null);
+        tunnelWall = TunnelWall.Create(player, field, Effects.I != null ? Effects.I.particleMaterial : null);
 
         levelText.text = $"LEVEL {GameState.level + 1}/{Levels.All.Length}  ·  {level.name}";
         ShowPanel(pausePanel, false);
@@ -569,6 +570,8 @@ public class GameManager : MonoBehaviour
             (last ? "All levels completed." : $"Unlocked:  <b>{Levels.All[GameState.level + 1].name}</b>");
         nextButtonText.text = last ? "FINISH" : "NEXT LEVEL";
         field.ClearAll();
+        field.TunnelEnabled = false;          // level done - no more tube, no more red wall
+        if (tunnelWall) Destroy(tunnelWall.gameObject);
         StartCoroutine(Hyperspace());
     }
 

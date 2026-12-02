@@ -277,6 +277,7 @@ public class PlayerShip : MonoBehaviour
             target = Vector3.RotateTowards(f, target, over * 70f * Mathf.Deg2Rad * dt, 0f);
         }
 
+        if (field != null && !field.TunnelEnabled) return;
         if (Vector3.Angle(target, Vector3.forward) > maxTurnAngle)
             target = Vector3.RotateTowards(Vector3.forward, target, maxTurnAngle * Mathf.Deg2Rad, 0f);
 

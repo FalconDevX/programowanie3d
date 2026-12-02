@@ -26,11 +26,15 @@ public class FieldSpawner : MonoBehaviour
 
     // The ship flies inside an invisible tube along +Z from A to B; the rocks outside it are just scenery.
     // Near the finish the tube narrows into a funnel that leads straight into gate B.
-    public const float TunnelRadius = 45f;
+    public const float TunnelRadius = 150f;
     const float FunnelEndRadius = 8f;     // tube radius at the gate itself (smaller than the gate's 12 m)
-    const float FunnelSlope = 0.17f;      // how fast the funnel widens with distance before the gate
+    const float FunnelSlope = 0.35f;      // how fast the funnel widens with distance before the gate
+    const float PickupRadius = 70f;       // pickups stay near the route's axis so they can still be found
 
-    public float TunnelRadiusAt(float z) =>
+    // switched off once the level is completed - the ship then flies on freely (hyperspace jump)
+    public bool TunnelEnabled { get; set; } = true;
+
+    public float TunnelRadiusAt(float z) => !TunnelEnabled ? float.PositiveInfinity :
         Mathf.Min(TunnelRadius, FunnelEndRadius + Mathf.Max(0f, gatePos.z - z) * FunnelSlope);
 
     static float Radial(Vector3 p) => new Vector2(p.x, p.y).magnitude;
@@ -244,7 +248,7 @@ public class FieldSpawner : MonoBehaviour
         Vector3 InTube(float z, float spread)
         {
             float ang = R() * Mathf.PI * 2f;
-            float rad = Mathf.Sqrt(R()) * TunnelRadiusAt(z) * spread;
+            float rad = Mathf.Sqrt(R()) * Mathf.Min(TunnelRadiusAt(z), PickupRadius) * spread;
             return new Vector3(Mathf.Cos(ang) * rad, Mathf.Sin(ang) * rad, z);
         }
 
