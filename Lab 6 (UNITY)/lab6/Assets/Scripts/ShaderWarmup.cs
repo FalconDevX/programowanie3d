@@ -88,7 +88,8 @@ public class ShaderWarmup : MonoBehaviour
     {
         Progress(0.05f, "Compiling shaders...");
         yield return null;   // show the screen first
-        Shader.WarmupAllShaders();
+        // (Shader.WarmupAllShaders compiles every variant of every shader - minutes of freeze - so only what the
+        //  level actually draws is prepared: the GPU compiles each variant the first time it is rendered below)
         Progress(0.2f, "Compiling shaders...");
         yield return null;
 

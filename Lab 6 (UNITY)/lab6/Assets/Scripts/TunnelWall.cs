@@ -6,11 +6,11 @@ using UnityEngine;
 // vertex colours carry the fade (the Lab6/Glow shader is additive and multiplies by vertex colour).
 public class TunnelWall : MonoBehaviour
 {
-    const int Around = 96;          // segments around the tube
+    const int Around = 160;          // segments around the tube
     const int Along = 36;           // rows along the route
-    const float HalfLength = 55f;   // metres in front of / behind the ship
-    const float ShowFrom = 16f;     // the wall starts to appear this many metres before you touch it
-    const float SpotRadius = 22f;   // size of the glowing patch around the closest point
+    const float HalfLength = 80f;   // metres in front of / behind the ship
+    const float ShowFrom = 30f;     // the wall starts to appear this many metres before you touch it
+    const float SpotRadius = 35f;   // size of the glowing patch around the closest point
 
     PlayerShip player;
     FieldSpawner field;
@@ -44,7 +44,7 @@ public class TunnelWall : MonoBehaviour
             for (int i = 0; i <= Around; i++)
             {
                 int k = j * (Around + 1) + i;
-                uv[k] = new Vector2(i / (float)Around * 24f, j / (float)Along * (2f * HalfLength / 6f));
+                uv[k] = new Vector2(i / (float)Around * 80f, j / (float)Along * (2f * HalfLength / 6f));
                 if (i < Around && j < Along)
                 {
                     int a = k, b = k + 1, c = k + Around + 1, d = k + Around + 2;
@@ -99,7 +99,7 @@ public class TunnelWall : MonoBehaviour
         Vector3 p = player.transform.position;
         float d = new Vector2(p.x, p.y).magnitude;
         float lim = field.TunnelRadiusAt(p.z);
-        float target = player.IsDestroyed ? 0f : Mathf.Clamp01(1f - (lim - d) / ShowFrom);
+        float target = player.IsDestroyed || !field.TunnelEnabled ? 0f : Mathf.Clamp01(1f - (lim - d) / ShowFrom);
         shown = Mathf.MoveTowards(shown, target, Time.deltaTime * 3f);
 
         var r = GetComponent<MeshRenderer>();
