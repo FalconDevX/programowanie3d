@@ -63,6 +63,51 @@ public class FieldSpawner : MonoBehaviour
 
     float enemyTimer;
 
+    // Rock pool: every field rock is created once (most of them on the loading screen) and afterwards only
+    // switched off / moved / switched on again - no Instantiate / Destroy while flying, so no hitches.
+    Stack<Asteroid>[] pool;
+    readonly Dictionary<GameObject, List<GameObject>> owner = new Dictionary<GameObject, List<GameObject>>();
+    Transform poolRoot;
+
+    Asteroid TakeRock(int prefab, Vector3 pos)
+    {
+        var st = pool[prefab];
+        Asteroid a;
+        if (st.Count > 0)
+        {
+            a = st.Pop();
+            a.transform.SetPositionAndRotation(pos, Quaternion.identity);
+            a.gameObject.SetActive(true);
+        }
+        else
+        {
+            a = Instantiate(asteroidPrefabs[prefab], pos, Quaternion.identity, transform).GetComponent<Asteroid>();
+            a.poolIndex = prefab;
+        }
+        return a;
+    }
+
+    void ReleaseRock(Asteroid a)
+    {
+        if (a == null) return;
+        if (a.poolIndex < 0) { Destroy(a.gameObject); return; }
+        a.gameObject.SetActive(false);
+        pool[a.poolIndex].Push(a);
+    }
+
+    // extra inactive rocks made up front, so turning / speeding up never has to create new ones
+    void PrewarmPool(int extraPerPrefab)
+    {
+        for (int i = 0; i < asteroidPrefabs.Length; i++)
+            for (int k = 0; k < extraPerPrefab; k++)
+            {
+                var a = Instantiate(asteroidPrefabs[i], new Vector3(0f, -9000f, 0f), Quaternion.identity, transform).GetComponent<Asteroid>();
+                a.poolIndex = i;
+                a.gameObject.SetActive(false);
+                pool[i].Push(a);
+            }
+    }
+
     // enemy green lasers
     struct EnemyShot { public Transform t; public Vector3 v; public float life; }
     readonly List<EnemyShot> enemyShots = new List<EnemyShot>();
@@ -82,15 +127,19 @@ public class FieldSpawner : MonoBehaviour
         gatePos = finish;
         seed = System.Array.IndexOf(Levels.All, def) * 7919 + 17;
         enemyTimer = 6f;
+        pool = new Stack<Asteroid>[asteroidPrefabs.Length];
+        for (int i = 0; i < pool.Length; i++) pool[i] = new Stack<Asteroid>();
         Stream(int.MaxValue);   // the whole visible field is ready before the countdown ends
         Stream(int.MaxValue);
+        // + about half as many spare rocks again (the field ahead as the ship flies / turns)
+        if (level.density > 0f) PrewarmPool(Mathf.CeilToInt(asteroids.Count * 0.5f / Mathf.Max(1, asteroidPrefabs.Length)));
     }
 
     void Update()
     {
         if (player == null) return;
         bool active = game.State == GameManager.GameStateKind.Countdown || game.State == GameManager.GameStateKind.Playing;
-        if (active) Stream(80);
+        if (active) Stream(40);   // cells per frame - spread out, rocks come from the pool
         CleanupMoving();
         if (game.State == GameManager.GameStateKind.Playing)
         {
@@ -169,7 +218,7 @@ public class FieldSpawner : MonoBehaviour
             if (go == null) continue;
             ids.Remove(go);
             var a = go.GetComponent<Asteroid>();
-            if (a) asteroids.Remove(a);
+            if (a) { asteroids.Remove(a); owner.Remove(go); ReleaseRock(a); continue; }
             var pk = go.GetComponent<Pickup>();
             if (pk) pickups.Remove(pk);
             Destroy(go);
@@ -297,8 +346,9 @@ public class FieldSpawner : MonoBehaviour
     {
         long id = Id(c, index);
         if (removed.Contains(id)) return;
-        var go = Instantiate(asteroidPrefabs[Mathf.Abs(index * 31 + c.x + c.y * 7 + c.z * 13) % asteroidPrefabs.Length], pos, Quaternion.identity, transform);
-        var a = go.GetComponent<Asteroid>();
+        var a = TakeRock(Mathf.Abs(index * 31 + c.x + c.y * 7 + c.z * 13) % asteroidPrefabs.Length, pos);
+        var go = a.gameObject;
+        owner[go] = list;
         a.Init(r, false);
         a.ShowInstantly();   // field rocks appear at full size (no visible "growing")
         asteroids.Add(a);
@@ -556,6 +606,8 @@ public class FieldSpawner : MonoBehaviour
         foreach (var es in enemyShots) if (es.t) es.t.gameObject.SetActive(false);
         ids.Clear();
         queue.Clear();
+        owner.Clear();
+        if (pool != null) foreach (var st in pool) st.Clear();
     }
 
     void CleanupMoving()
@@ -648,7 +700,9 @@ public class FieldSpawner : MonoBehaviour
         if (byPlayer) game.TargetDestroyed(Mathf.RoundToInt(10 * Mathf.Min(a.radius, 8f) * Mathf.Min(a.radius, 8f) + 10));
         asteroids.Remove(a);
         Forget(a.gameObject);
-        Destroy(a.gameObject);
+        // out of its cell's list too - the pooled object will live somewhere else next time
+        if (owner.TryGetValue(a.gameObject, out var list)) { list.Remove(a.gameObject); owner.Remove(a.gameObject); }
+        ReleaseRock(a);
     }
 
     // The rock simply falls apart: a handful of chunks drift slowly away from its centre with a lazy tumble

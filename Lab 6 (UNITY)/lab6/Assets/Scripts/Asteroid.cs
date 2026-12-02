@@ -7,6 +7,7 @@ public class Asteroid : MonoBehaviour
     public int health = 1;
     public bool background;        // decoration outside the flight corridor (no collisions)
     public Vector3 spin;           // degrees / s
+    [System.NonSerialized] public int poolIndex = -1;   // field rock from the pool (-1 = one-off, destroyed normally)
     float appear;
     Vector3 targetScale;
 
