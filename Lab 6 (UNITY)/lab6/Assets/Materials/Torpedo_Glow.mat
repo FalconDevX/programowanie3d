@@ -24,13 +24,13 @@ Material:
     serializedVersion: 3
     m_TexEnvs:
     - _MainTex:
-        m_Texture: {fileID: 2800000, guid: 0d39bed0f288c1f6c85015baf9409c82, type: 3}
+        m_Texture: {fileID: 2800000, guid: cde5ee5f81cb23c499c4d892e5edce04, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
     - _Fresnel: 0
     m_Colors:
-    - _Color: {r: 1.5, g: 3, b: 6, a: 1}
+    - _Color: {r: 2.5, g: 4.5, b: 9, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

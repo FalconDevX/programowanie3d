@@ -15,6 +15,7 @@ Shader "Lab6/Hologram"
         _Band2 ("Second glitch band", Vector) = (0, 0, 0, 0)
         _Reveal ("Reveal height (object y, from the bottom)", Float) = 10
         _Edge ("Reveal edge width", Float) = 0.03
+        _BottomFade ("Bottom fade height (object units)", Float) = 0.2
     }
     SubShader
     {
@@ -35,7 +36,7 @@ Shader "Lab6/Hologram"
                 float4 _Color;
                 float _Rim, _Lines, _Flicker, _Glitch;
                 float4 _Band, _Band2;
-                float _Reveal, _Edge;
+                float _Reveal, _Edge, _BottomFade;
             CBUFFER_END
 
             struct A { float4 pos : POSITION; float3 n : NORMAL; float2 uv : TEXCOORD0; };
@@ -93,6 +94,11 @@ Shader "Lab6/Hologram"
                 float edge = exp(-d * d / (_Edge * _Edge * 0.08)) * step(-_Edge, d);
                 c = c * vis + _Color.rgb * edge * 2.5;
                 b = b * vis + edge * 2;
+                // the cut-off bottom of the figure melts smoothly into the light rays
+                float bottom = smoothstep(0, _BottomFade, i.oy);
+                bottom *= bottom;
+                c *= bottom;
+                b *= bottom;
                 float a = saturate(b * 0.9);
                 return float4(c, a);
             }

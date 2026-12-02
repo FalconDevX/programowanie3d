@@ -8,9 +8,9 @@ public class TunnelWall : MonoBehaviour
 {
     const int Around = 360;          // segments around the tube
     const int Along = 40;           // rows along the route
-    const float HalfLength = 130f;  // metres in front of / behind the ship
+    const float HalfLength = 180f;  // metres in front of / behind the ship
     const float ShowFrom = 70f;     // the wall starts to appear this many metres before you touch it
-    const float SpotRadius = 70f;   // size of the glowing patch around the closest point
+    const float SpotRadius = 110f;  // size of the glowing patch around the closest point
 
     PlayerShip player;
     FieldSpawner field;
@@ -99,7 +99,9 @@ public class TunnelWall : MonoBehaviour
         Vector3 p = player.transform.position;
         float d = new Vector2(p.x, p.y).magnitude;
         float lim = field.TunnelRadiusAt(p.z);
-        float target = player.IsDestroyed || !field.TunnelEnabled ? 0f : Mathf.Clamp01(1f - (lim - d) / ShowFrom);
+        // shows as soon as the tube starts easing the ship back (70 % of its radius) and gets stronger to the edge
+        float from = Mathf.Min(ShowFrom, lim * 0.3f + 1f);
+        float target = player.IsDestroyed || !field.TunnelEnabled ? 0f : Mathf.Clamp01(1f - (lim - d) / Mathf.Max(from, lim * 0.3f));
         shown = Mathf.MoveTowards(shown, target, Time.deltaTime * 3f);
 
         var r = GetComponent<MeshRenderer>();
@@ -120,7 +122,7 @@ public class TunnelWall : MonoBehaviour
                 verts[k] = v;
                 float dist = (v - p).magnitude;
                 float f = Mathf.Exp(-(dist * dist) / (2f * SpotRadius * SpotRadius));
-                float c = shown * shown * f * pulse;
+                float c = Mathf.Lerp(0.35f, 1f, shown) * shown * f * pulse;
                 cols[k] = new Color(1f, 1f, 1f, c);   // the shader multiplies by rgb * a
             }
         }

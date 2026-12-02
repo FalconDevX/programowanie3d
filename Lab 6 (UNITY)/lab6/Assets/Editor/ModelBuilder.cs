@@ -99,6 +99,50 @@ public static class ModelBuilder
         return m;
     }
 
+    // torpedo exhaust: world-space puffs that stay behind and spread, drift and fade - a long, ragged tail
+    static void TorpedoExhaust(Transform parent, Material mat)
+    {
+        var go = new GameObject("Exhaust");
+        go.transform.SetParent(parent, false);
+        go.transform.localRotation = Quaternion.LookRotation(Vector3.back);
+        var ps = go.AddComponent<ParticleSystem>();
+        ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        var main = ps.main;
+        main.simulationSpace = ParticleSystemSimulationSpace.World;
+        main.startLifetime = new ParticleSystem.MinMaxCurve(0.35f, 0.9f);
+        main.startSpeed = new ParticleSystem.MinMaxCurve(1f, 4f);
+        main.startSize = new ParticleSystem.MinMaxCurve(0.12f, 0.35f);
+        main.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+        main.startColor = new ParticleSystem.MinMaxGradient(new Color(0.8f, 0.9f, 1f, 0.9f), new Color(0.35f, 0.55f, 1f, 0.6f));
+        main.maxParticles = 160;
+        var em = ps.emission;
+        em.rateOverDistance = 9f;
+        em.rateOverTime = 40f;
+        var sh = ps.shape;
+        sh.shapeType = ParticleSystemShapeType.Cone;
+        sh.angle = 12f;
+        sh.radius = 0.04f;
+        var size = ps.sizeOverLifetime;
+        size.enabled = true;
+        size.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(new Keyframe(0f, 0.6f), new Keyframe(1f, 2.4f)));
+        var col = ps.colorOverLifetime;
+        col.enabled = true;
+        var g = new Gradient();
+        g.SetKeys(new[] { new GradientColorKey(new Color(0.9f, 0.95f, 1f), 0f), new GradientColorKey(new Color(0.3f, 0.5f, 1f), 0.4f), new GradientColorKey(new Color(0.15f, 0.2f, 0.5f), 1f) },
+                  new[] { new GradientAlphaKey(0.9f, 0f), new GradientAlphaKey(0.45f, 0.4f), new GradientAlphaKey(0f, 1f) });
+        col.color = g;
+        var noise = ps.noise;
+        noise.enabled = true;
+        noise.strength = 1.4f;
+        noise.frequency = 1.5f;
+        noise.scrollSpeed = 1.2f;
+        noise.octaveCount = 2;
+        var r = go.GetComponent<ParticleSystemRenderer>();
+        r.sharedMaterial = mat;
+        r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        r.receiveShadows = false;
+    }
+
     // engine exhaust: a stream of small, short-lived soft puffs pushed straight back out of the nozzle, each with
     // its own size, spin and brightness - an irregular, flickering flame instead of a clean geometric cone
     static ParticleSystem Exhaust(string name, Transform parent, Vector3 pos, float nozzle, Material mat)
@@ -338,7 +382,9 @@ public static class ModelBuilder
             {
                 var c = new GameObject($"Cannon {(sx > 0 ? "R" : "L")}{(sy > 0 ? "U" : "D")}").transform;
                 c.SetParent(visual, false);
-                c.localPosition = new Vector3(sx * 0.44f * w, sy * 0.33f * h, zMin + 0.68f * L);
+                // muzzles of the four wing-tip laser cannons, measured on the model (span 44.3 %, height
+                // +-42.5 %, barrel tips 60 % of the length from the tail)
+                c.localPosition = new Vector3(sx * 0.443f * w, sy * 0.425f * h, zMin + 0.60f * L);
                 cannons[n++] = c;
             }
         // order: 0 RU, 1 RD, 2 LU, 3 LD -> pairs (0,3) and (1,2) are diagonally opposite
@@ -533,12 +579,26 @@ public static class ModelBuilder
 
     static GameObject Torpedo()
     {
+        // a small steel-grey torpedo; only its exhaust is blue: a hot core at the tail, a long thin
+        // trail and a ragged stream of glowing puffs left behind in space
         var root = new GameObject("Torpedo");
         // the imported torpedo's tip points to +Y - rotate it to +Z
-        Fit(Imported("Torpedo"), root.transform, "Visual", new Vector3(90f, 0f, 0f), 0.9f, -1);
-        var glow = Glow("Torpedo_Glow", new Color(1.5f, 3f, 6f), Texture("Assets/Art/UI/Spark.png"));
-        var g = Part("Glow", root.transform, BuiltIn(PrimitiveType.Sphere), glow, new Vector3(0f, 0f, -0.3f), Vector3.zero, Vector3.one * 1.6f);
-        Trail(g, Glow("Torpedo_Trail", new Color(0.8f, 1.6f, 3.5f)), 0.3f, 0.4f, Color.white, new Color(0.3f, 0.5f, 1f));
+        var vis = Fit(Imported("Torpedo"), root.transform, "Visual", new Vector3(90f, 0f, 0f), 0.55f, -1);
+        var steel = Lit("Torpedo_Steel", new Color(0.52f, 0.54f, 0.57f), 0.62f, 0.85f);
+        foreach (var r in vis.GetComponentsInChildren<MeshRenderer>())
+        {
+            var mats = r.sharedMaterials;
+            for (int i = 0; i < mats.Length; i++) mats[i] = steel;
+            r.sharedMaterials = mats;
+        }
+        var glow = Glow("Torpedo_Glow", new Color(2.5f, 4.5f, 9f), FxTex("Assets/Art/FX/EngineHalo.png"));
+        var core = Part("Glow", root.transform, BuiltIn(PrimitiveType.Quad), glow, new Vector3(0f, 0f, -0.3f), Vector3.zero, Vector3.one * 0.42f);
+        core.AddComponent<FaceCamera>().offset = 0f;
+        var tail = new GameObject("Tail").transform;
+        tail.SetParent(root.transform, false);
+        tail.localPosition = new Vector3(0f, 0f, -0.32f);
+        Trail(tail.gameObject, Glow("Torpedo_Trail", new Color(0.5f, 1.2f, 3f)), 0.9f, 0.16f, Color.white, new Color(0.15f, 0.35f, 1f));
+        TorpedoExhaust(tail, Glow("Torpedo_Exhaust", new Color(0.7f, 1.4f, 3.2f), FxTex("Assets/Art/FX/EngineHalo.png")));
         return SavePrefab(root, "Torpedo");
     }
 

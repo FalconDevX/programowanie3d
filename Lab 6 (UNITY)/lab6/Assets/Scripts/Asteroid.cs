@@ -4,6 +4,7 @@ using UnityEngine;
 public class Asteroid : MonoBehaviour
 {
     public float radius = 1f;
+    public float HitRadius { get; private set; } = 1f;
     public int health = 1;
     public bool background;        // decoration outside the flight corridor (no collisions)
     public Vector3 spin;           // degrees / s
@@ -34,6 +35,8 @@ public class Asteroid : MonoBehaviour
         targetScale.y *= Random.Range(0.65f, 1.1f);
         transform.localScale = Vector3.zero;
         appear = 0f;
+        // shots test against the rock's real (stretched) size; ramming keeps the slightly smaller radius
+        HitRadius = (targetScale.x + targetScale.y + targetScale.z) / 3f * 0.95f;
     }
 
     public void ShowInstantly()

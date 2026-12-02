@@ -21,7 +21,7 @@ public class FieldSpawner : MonoBehaviour
     static float DespawnRadius => SpawnRadius + 50f;   // measured from the same forward-shifted centre
     const float DetailRadius = 200f;    // small rocks only exist this close to the ship (invisible further away)
     const float SmallRock = 2.5f;
-    const float RockScale = 1.9f;       // all field rocks are this much bigger than the level's radii
+    const float RockScale = 2.4f;       // all field rocks are this much bigger than the level's radii
     const float StartClear = 40f;       // empty bubble around point A
     const float GateClear = 32f;        // empty bubble around the finish gate B
     public static float ViewDistance => SpawnRadius;
@@ -99,7 +99,7 @@ public class FieldSpawner : MonoBehaviour
             if (f != null) { f.gameObject.SetActive(true); return f; }
         }
         var src = asteroidPrefabs[Random.Range(0, asteroidPrefabs.Length)];
-        var lodT = src.transform.Find("LOD2");
+        var lodT = src.transform.Find("LOD1");   // proper rock shape for the pieces (the crudest mesh looked bad)
         var mf = lodT != null ? lodT.GetComponent<MeshFilter>() : src.GetComponentInChildren<MeshFilter>();
         var go = new GameObject("Fragment");
         go.transform.SetParent(transform, false);
@@ -302,12 +302,13 @@ public class FieldSpawner : MonoBehaviour
 
         // rocks of every size
         // fewer but bigger rocks (bigger rocks fill the view - the count is lower so the route stays flyable)
-        int count = Mathf.RoundToInt(level.density * 0.1f * Mathf.Lerp(0.5f, 1.5f, R()));
+        int count = Mathf.RoundToInt(level.density * 0.075f * Mathf.Lerp(0.5f, 1.5f, R()));
         for (int i = 0; i < count; i++, index++)
         {
             float t = R();
             // few but big: 10 % small, 50 % medium, 40 % large
-            float r = t < 0.10f ? Mathf.Lerp(level.minRadius, level.maxRadius, R())
+            // (the smallest are still solid boulders - no gravel)
+            float r = t < 0.10f ? Mathf.Lerp(level.maxRadius * 0.75f, level.maxRadius * 1.2f, R())
                     : t < 0.60f ? Mathf.Lerp(level.maxRadius * 1.2f, level.maxRadius * 3f, R())
                     : Mathf.Lerp(7f, 16f, R());
             r *= RockScale;
@@ -747,14 +748,15 @@ public class FieldSpawner : MonoBehaviour
             SoundManager.Play(SoundManager.I.AsteroidExplosion(), Mathf.Clamp01(0.65f + scale * 0.1f),
                               Random.Range(0.92f, 1.08f) / Mathf.Pow(Mathf.Max(1f, scale * 0.6f), 0.25f));
 
-        int n = Mathf.Clamp(Mathf.RoundToInt(4 + r * 1.2f), 5, 9);
+        int n = Mathf.Clamp(Mathf.RoundToInt(4 + r * 0.5f), 6, 11);
         for (int i = 0; i < n; i++)
         {
             Vector3 dir = Random.onUnitSphere;
             var frag = TakeFragment();
             var go = frag.gameObject;
             go.transform.SetPositionAndRotation(c + dir * r * Random.Range(0.15f, 0.4f), Random.rotation);
-            float size = r * Random.Range(0.3f, 0.5f);
+            // two or three big chunks and a spray of smaller pieces
+            float size = r * (i < 3 ? Random.Range(0.42f, 0.6f) : Random.Range(0.16f, 0.36f));
             go.transform.localScale = new Vector3(Random.Range(0.85f, 1.15f), Random.Range(0.75f, 1f), Random.Range(0.85f, 1.15f)) * size;
             float speed = Random.Range(1.5f, 3.5f) * Mathf.Pow(r, 0.3f);
             float spin = Random.Range(4f, 12f);
@@ -781,16 +783,26 @@ public class FieldSpawner : MonoBehaviour
     // Laser hit along segment a-b (lasers are fast, so the whole segment is tested)
     public bool LaserHit(Vector3 a, Vector3 b)
     {
+        // the NEAREST rock along the bolt takes the hit (not just any rock on the line - that let bolts pass
+        // through a rock and break the one behind it)
+        Asteroid best = null;
+        Vector3 bestP = Vector3.zero;
+        float bestD = float.MaxValue;
         for (int i = asteroids.Count - 1; i >= 0; i--)
         {
             var s = asteroids[i];
             if (s == null) continue;
-            if (SegmentSphere(a, b, s.transform.position, s.radius, out Vector3 p))
+            if (SegmentSphere(a, b, s.transform.position, s.HitRadius, out Vector3 p))
             {
-                Effects.HitSparks(p, new Color(1f, 0.55f, 0.3f));
-                if (--s.health <= 0) DestroyAsteroid(s, true);
-                return true;
+                float d = (p - a).sqrMagnitude;
+                if (d < bestD) { bestD = d; best = s; bestP = p; }
             }
+        }
+        if (best != null)
+        {
+            Effects.HitSparks(bestP, new Color(1f, 0.55f, 0.3f));
+            if (--best.health <= 0) DestroyAsteroid(best, true);
+            return true;
         }
         for (int i = enemies.Count - 1; i >= 0; i--)
         {
