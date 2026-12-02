@@ -659,7 +659,7 @@ public class FieldSpawner : MonoBehaviour
         float r = a.radius;
         float scale = Mathf.Clamp(r * 0.8f, 0.8f, 6f);
         if (SoundManager.I)
-            SoundManager.Play(SoundManager.I.AsteroidExplosion(), Mathf.Clamp01(0.3f + scale * 0.08f),
+            SoundManager.Play(SoundManager.I.AsteroidExplosion(), Mathf.Clamp01(0.65f + scale * 0.1f),
                               Random.Range(0.92f, 1.08f) / Mathf.Pow(Mathf.Max(1f, scale * 0.6f), 0.25f));
 
         int n = Mathf.Clamp(Mathf.RoundToInt(4 + r * 1.2f), 5, 9);
