@@ -271,7 +271,8 @@ GameObject:
   - component: {fileID: 7747181024555731307}
   - component: {fileID: 4203786846920669314}
   - component: {fileID: 3278220974534185358}
-  m_Layer: 0
+  - component: {fileID: 5378761196373328165}
+  m_Layer: 29
   m_Name: LOD2
   m_TagString: Untagged
   m_Icon: {fileID: 0}
@@ -350,3 +351,25 @@ MeshRenderer:
   m_SortingOrder: 0
   m_MaskInteraction: 0
   m_AdditionalVertexStreams: {fileID: 0}
+--- !u!64 &5378761196373328165
+MeshCollider:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3499063077650682431}
+  m_Material: {fileID: 0}
+  m_IncludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_ExcludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_LayerOverridePriority: 0
+  m_IsTrigger: 0
+  m_ProvidesContacts: 0
+  m_Enabled: 1
+  serializedVersion: 5
+  m_Convex: 1
+  m_CookingOptions: 30
+  m_Mesh: {fileID: -2432090755550338912, guid: 0709a2fa7387e3a459fe4971e8003ba2, type: 3}

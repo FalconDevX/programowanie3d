@@ -100,8 +100,8 @@ public class TunnelWall : MonoBehaviour
         float d = new Vector2(p.x, p.y).magnitude;
         float lim = field.TunnelRadiusAt(p.z);
         // shows as soon as the tube starts easing the ship back (70 % of its radius) and gets stronger to the edge
-        float from = Mathf.Min(ShowFrom, lim * 0.3f + 1f);
-        float target = player.IsDestroyed || !field.TunnelEnabled ? 0f : Mathf.Clamp01(1f - (lim - d) / Mathf.Max(from, lim * 0.3f));
+        // fades in from 60 % of the radius (before the tube starts easing you back), full from 85 %
+        float target = player.IsDestroyed || !field.TunnelEnabled ? 0f : Mathf.InverseLerp(lim * 0.6f, lim * 0.85f, d);
         shown = Mathf.MoveTowards(shown, target, Time.deltaTime * 3f);
 
         var r = GetComponent<MeshRenderer>();
@@ -122,7 +122,7 @@ public class TunnelWall : MonoBehaviour
                 verts[k] = v;
                 float dist = (v - p).magnitude;
                 float f = Mathf.Exp(-(dist * dist) / (2f * SpotRadius * SpotRadius));
-                float c = Mathf.Lerp(0.35f, 1f, shown) * shown * f * pulse;
+                float c = Mathf.Clamp01(shown * (0.35f + f) * 1.4f) * pulse;
                 cols[k] = new Color(1f, 1f, 1f, c);   // the shader multiplies by rgb * a
             }
         }

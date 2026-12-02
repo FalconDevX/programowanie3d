@@ -90,7 +90,9 @@ public class PlayerShip : MonoBehaviour
     bool invulnerable, destroyed;
     AudioSource engine;
 
-    struct Shot { public Transform t; public Vector3 v; public float life; public bool torpedo; }
+    struct Shot { public Transform t; public Vector3 v; public float life; public bool torpedo; public float age; public Vector3 dir; public bool lit; }
+    const float TorpedoDrop = 0.35f;      // s of free fall after release before the motor lights
+    const float TorpedoAccel = 260f;      // m/s^2 once lit - quick, but you see it pick up speed
     readonly List<Shot> shots = new List<Shot>();
     readonly Stack<Transform> laserPool = new Stack<Transform>();
 
@@ -363,10 +365,12 @@ public class PlayerShip : MonoBehaviour
     {
         torpedoes--;
         var t = Instantiate(torpedoPrefab).transform;
-        t.position = transform.position + pivot.forward * 1.5f - pivot.up * 0.3f;
-        Vector3 v = pivot.forward * torpedoSpeed + Velocity;
-        t.rotation = Quaternion.LookRotation(v);
-        shots.Add(new Shot { t = t, v = v, life = 3f, torpedo = true });
+        // released from under the fuselage: it drops away with the ship's speed, then the motor lights
+        t.position = transform.position + pivot.forward * 0.5f - pivot.up * 1.1f;
+        Vector3 v = Velocity - pivot.up * 4f;
+        t.rotation = Quaternion.LookRotation(pivot.forward, pivot.up);
+        SetTorpedoMotor(t, false);
+        shots.Add(new Shot { t = t, v = v, life = 3.4f, torpedo = true, dir = pivot.forward });
         if (SoundManager.I) SoundManager.Play(SoundManager.I.torpedo, 0.8f);
     }
 
@@ -375,6 +379,18 @@ public class PlayerShip : MonoBehaviour
         for (int i = shots.Count - 1; i >= 0; i--)
         {
             var s = shots[i];
+            if (s.torpedo)
+            {
+                s.age += dt;
+                if (s.age >= TorpedoDrop)
+                {
+                    if (!s.lit) { s.lit = true; SetTorpedoMotor(s.t, true); }
+                    // accelerates towards full speed along its launch direction (plus the ship's speed at launch)
+                    Vector3 want = s.dir * torpedoSpeed + Velocity;
+                    s.v = Vector3.MoveTowards(s.v, want, TorpedoAccel * dt);
+                }
+                if (s.v.sqrMagnitude > 1f) s.t.rotation = Quaternion.Slerp(s.t.rotation, Quaternion.LookRotation(s.v), 1f - Mathf.Exp(-8f * dt));
+            }
             Vector3 a = s.t.position;
             Vector3 b = a + s.v * dt;
             s.life -= dt;
@@ -405,6 +421,18 @@ public class PlayerShip : MonoBehaviour
             s.t.position = b;
             shots[i] = s;
         }
+    }
+
+    // torpedo motor: exhaust particles, trail and tail glow only once it has dropped clear of the ship
+    static void SetTorpedoMotor(Transform t, bool on)
+    {
+        foreach (var ps in t.GetComponentsInChildren<ParticleSystem>(true))
+        {
+            if (on) ps.Play(); else ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        }
+        foreach (var tr in t.GetComponentsInChildren<TrailRenderer>(true)) { tr.Clear(); tr.emitting = on; }
+        var glow = t.Find("Glow");
+        if (glow != null) glow.gameObject.SetActive(on);
     }
 
     // Bounce off a big asteroid: shoved away from its surface and slowed down

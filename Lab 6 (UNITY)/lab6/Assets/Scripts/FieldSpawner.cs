@@ -29,6 +29,11 @@ public class FieldSpawner : MonoBehaviour
     // The ship flies inside an invisible tube along +Z from A to B; the rocks outside it are just scenery.
     // Near the finish the tube narrows into a funnel that leads straight into gate B.
     public const float TunnelRadius = 380f;
+    public const int RockLayer = 29;                       // rocks' collision shapes
+    const int RockMask = 1 << RockLayer;
+    readonly Collider[] overlap = new Collider[32];
+
+    static Asteroid RockOf(Collider c) => c != null ? c.GetComponentInParent<Asteroid>() : null;
     const float FunnelEndRadius = 8f;     // tube radius at the gate itself (smaller than the gate's 12 m)
     const float FunnelSlope = 0.55f;      // how fast the funnel widens with distance before the gate
     const float PickupRadius = 160f;      // pickups stay near the route's axis so they can still be found
@@ -169,6 +174,7 @@ public class FieldSpawner : MonoBehaviour
         if (player == null) return;
         bool active = game.State == GameManager.GameStateKind.Countdown || game.State == GameManager.GameStateKind.Playing;
         if (active) Stream(40);   // cells per frame - spread out, rocks come from the pool
+        Physics.SyncTransforms();  // rocks were placed / moved - shots and collisions test their current shapes
         CleanupMoving();
         if (game.State == GameManager.GameStateKind.Playing)
         {
@@ -661,23 +667,17 @@ public class FieldSpawner : MonoBehaviour
         Vector3 pp = player.transform.position;
         if ((lastPickupPos - pp).sqrMagnitude > 400f) lastPickupPos = pp;   // first frame / teleport
 
-        for (int k = asteroids.Count - 1; k >= 0; k--)
+        // ship against the rocks' real shapes
+        for (int i = 0; i < n; i++)
         {
-            var a = asteroids[k];
-            if (a == null) continue;
-            Vector3 c = a.transform.position;
-            float reach = a.radius + 3f;
-            if ((c - pp).sqrMagnitude > reach * reach) continue;
-            for (int i = 0; i < n; i++)
+            int hits = Physics.OverlapSphereNonAlloc(pts[i], radii[i], overlap, RockMask, QueryTriggerInteraction.Ignore);
+            for (int h = 0; h < hits; h++)
             {
-                float r = a.radius + radii[i];
-                if ((c - pts[i]).sqrMagnitude < r * r)
-                {
-                    game.PlayerCollided(c);
-                    // the ship ploughs through: the rock breaks apart, the hit only costs a shield (no bounce, no stop)
-                    DestroyAsteroid(a, false);
-                    break;
-                }
+                var a = RockOf(overlap[h]);
+                if (a == null || !a.gameObject.activeInHierarchy || !asteroids.Contains(a)) continue;
+                game.PlayerCollided(a.transform.position);
+                // the ship ploughs through: the rock breaks apart, the hit only costs a shield (no bounce, no stop)
+                DestroyAsteroid(a, false);
             }
         }
         for (int k = enemies.Count - 1; k >= 0; k--)
@@ -793,16 +793,12 @@ public class FieldSpawner : MonoBehaviour
         // through a rock and break the one behind it)
         Asteroid best = null;
         Vector3 bestP = Vector3.zero;
-        float bestD = float.MaxValue;
-        for (int i = asteroids.Count - 1; i >= 0; i--)
+        Vector3 ab = b - a;
+        float len = ab.magnitude;
+        if (len > 1e-4f && Physics.Raycast(a, ab / len, out RaycastHit hit, len, RockMask, QueryTriggerInteraction.Ignore))
         {
-            var s = asteroids[i];
-            if (s == null) continue;
-            if (SegmentSphere(a, b, s.transform.position, s.HitRadius, out Vector3 p))
-            {
-                float d = (p - a).sqrMagnitude;
-                if (d < bestD) { bestD = d; best = s; bestP = p; }
-            }
+            best = RockOf(hit.collider);
+            bestP = hit.point;
         }
         if (best != null)
         {
@@ -880,13 +876,8 @@ public class FieldSpawner : MonoBehaviour
     {
         float best = max;
         Vector3 b = origin + dir * max;
-        foreach (var s in asteroids)
-        {
-            if (s == null) continue;
-            float along = Vector3.Dot(s.transform.position - origin, dir);
-            if (along < 2f || along - s.HitRadius > best) continue;
-            if (SegmentSphere(origin, b, s.transform.position, s.HitRadius, out _)) best = Mathf.Max(5f, along - s.HitRadius * 0.5f);
-        }
+        if (Physics.Raycast(origin + dir * 2f, dir, out RaycastHit hit, max, RockMask, QueryTriggerInteraction.Ignore))
+            best = Mathf.Max(5f, hit.distance + 2f);
         foreach (var e in enemies)
         {
             if (e == null) continue;

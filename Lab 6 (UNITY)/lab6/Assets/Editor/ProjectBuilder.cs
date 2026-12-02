@@ -585,15 +585,23 @@ public static class ProjectBuilder
         fit.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
         fit.aspectRatio = menuBackground.rect.width / menuBackground.rect.height;
         bg.gameObject.AddComponent<BackgroundDrift>();
-        // darkening over the whole picture (the yellow title and the menu sit in the middle)
+        // light overall darkening + a dark gradient on the left under the menu buttons
         var shade = Stretch(Element("Shade", bgCanvas.transform, Vector2.zero, Vector2.zero));
         var si = shade.gameObject.AddComponent<Image>();
-        si.color = new Color(0f, 0f, 0.01f, 0.5f);
+        si.color = new Color(0f, 0f, 0.01f, 0.18f);
         si.raycastTarget = false;
+        var left = Element("Shade Left", bgCanvas.transform, Vector2.zero, Vector2.zero);
+        left.anchorMin = new Vector2(0f, 0f);
+        left.anchorMax = new Vector2(0.42f, 1f);
+        left.sizeDelta = Vector2.zero;
+        var li = left.gameObject.AddComponent<Image>();
+        li.sprite = gradient;
+        li.color = new Color(0f, 0f, 0.02f, 0.7f);
+        li.raycastTarget = false;
         var vig = Stretch(Element("Vignette", bgCanvas.transform, Vector2.zero, Vector2.zero));
         var vi = vig.gameObject.AddComponent<Image>();
         vi.sprite = sVignette;
-        vi.color = new Color(0f, 0f, 0f, 0.85f);
+        vi.color = new Color(0f, 0f, 0f, 0.55f);
         vi.raycastTarget = false;
 
         var c = CreateCanvas(cam);
@@ -614,7 +622,8 @@ public static class ProjectBuilder
         Img(title, "Emblem", sEmblem, new Vector2(0, -130), new Vector2(160, 160), Gold);
 
         // menu items - centred column, the selected / hovered one in a gold frame
-        var col = Anchor(Element("Menu Items", c.transform, new Vector2(0, -225), new Vector2(460, 420)), new Vector2(0.5f, 0.5f));
+        // menu column on the left, over the dark side of the picture
+        var col = Anchor(Element("Menu Items", c.transform, new Vector2(330, -150), new Vector2(460, 420)), new Vector2(0f, 0.5f));
         Vector2 size = new Vector2(440, 64);
         float y0 = 170f, step = 64f;
         var play = MenuButton(col, "PLAY", new Vector2(0, y0), size, sc.StartGame);

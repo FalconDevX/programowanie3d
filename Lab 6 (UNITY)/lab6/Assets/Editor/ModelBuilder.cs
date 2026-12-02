@@ -510,6 +510,11 @@ public static class ModelBuilder
             var r0 = Lod("Mesh", mesh, true);
             var r1 = Lod("LOD1", lod1, false);   // only the close-up mesh casts shadows
             var r2 = Lod("LOD2", lod2, false);
+            // the rock's real shape for shots and collisions (convex hull of the crude mesh, own layer)
+            var col = r2.gameObject.AddComponent<MeshCollider>();
+            col.sharedMesh = lod2;
+            col.convex = true;
+            r2.gameObject.layer = FieldSpawnerRockLayer;
             // full detail only close up / big on screen, simplified further out, crude + no shadows far away
             var group = root.AddComponent<LODGroup>();
             group.SetLODs(new[] { new LOD(0.10f, new[] { r0 }), new LOD(0.025f, new[] { r1 }), new LOD(0.0015f, new[] { r2 }) });
@@ -523,12 +528,16 @@ public static class ModelBuilder
         return list.ToArray();
     }
 
+    const int FieldSpawnerRockLayer = 29;   // = FieldSpawner.RockLayer
+
     static Mesh RockMesh(string path)
     {
         var mi = AssetImporter.GetAtPath(path) as ModelImporter;
         if (mi == null) return null;
-        if (mi.materialImportMode != ModelImporterMaterialImportMode.None || mi.importNormals != ModelImporterNormals.Import)
+        bool collider = path.Contains("_LOD2");   // stretched rocks need run-time collider cooking -> readable
+        if (mi.materialImportMode != ModelImporterMaterialImportMode.None || mi.importNormals != ModelImporterNormals.Import || mi.isReadable != collider)
         {
+            mi.isReadable = collider;
             mi.materialImportMode = ModelImporterMaterialImportMode.None;
             mi.importNormals = ModelImporterNormals.Import;
             mi.importAnimation = false;

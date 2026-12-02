@@ -211,9 +211,7 @@ public class Tutorial : MonoBehaviour
         float top = BeamHeight + 0.01f;
         float rTop = Mathf.Min(figure.extents.x, 0.2f) * 0.55f;
         // many nested layers, each with its streaks turned differently - a dense fan of thin rays
-        float[] radius = { 1f, 0.86f, 0.72f, 0.58f, 0.44f, 0.3f, 0.16f };
-        for (int i = 0; i < radius.Length; i++)
-            Cone(stage, "Beam " + i, beamMat, 0f, 0.002f + 0.004f * radius[i], rTop * radius[i], top, 0.55f + 0.25f * (1f - radius[i]), i * 0.137f);
+        // (no filled light cones any more - they read as a background; only the thin rays below)
 
         RayFan(stage, beamShader, fwd, rTop, top);
 
