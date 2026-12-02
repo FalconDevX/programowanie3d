@@ -6,7 +6,7 @@ using UnityEngine.Rendering.Universal;
 
 // Realistic look: real sky / planet maps and high-resolution rock detail on the asteroids.
 // Textures in Assets/Art/Space/Real (see CREDITS.md):
-//   Solar System Scope textures (CC BY 4.0) - Milky Way, Earth, Saturn, Mars, Neptune, Moon
+//   Solar System Scope textures (CC BY 4.0) - Milky Way (planets: see SwPlanets / Tools/generate_sw_planets.py)
 //   Poly Haven "Rock Boulder Dry" (CC0) - asteroid surface detail
 //   Unity Labs VFX flipbooks (CC0) - Assets/Art/FX explosion / smoke sequences
 // Editor menu: Lab6 > Apply Realistic Look   /   Batch: -executeMethod RealismSetup.Run
@@ -110,54 +110,8 @@ public static class RealismSetup
 
     // ------------------------------------------------------------------ planets
 
-    static void Planet(string name, string file, bool keepEmission = false)
-    {
-        var m = Mat("Planet_" + name);
-        var t = Tex(file, 8192);
-        if (m == null || t == null) return;
-        SetBase(m, t);
-        m.SetTexture("_BumpMap", null);
-        m.DisableKeyword("_NORMALMAP");
-        if (!keepEmission)
-        {
-            m.SetTexture("_EmissionMap", null);
-            m.SetColor("_EmissionColor", Color.black);
-            m.DisableKeyword("_EMISSION");
-            m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.EmissiveIsBlack;
-        }
-        if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", name == "Forest" ? 0.25f : 0.05f);
-        EditorUtility.SetDirty(m);
-    }
-
-    static void Planets()
-    {
-        Planet("Forest", "Earth_Day.jpg");
-        Planet("GasGiant", "Saturn.jpg");
-        Planet("Desert", "Mars.jpg");
-        Planet("Ice", "Neptune.jpg");
-        Planet("City", "Moon.jpg");
-        if (File.Exists($"{Dir}/Venus.jpg")) Planet("Lava", "Venus.jpg");
-
-        var clouds = Tex("Earth_Clouds.jpg", 8192, alphaFromGray: true);
-        SetBase(Mat("Planet_Forest_Clouds"), clouds);
-        var ring = Tex("Saturn_Ring.png", 8192, clampU: true);
-        SetBase(Mat("Planet_GasRing"), ring);
-
-        // softer, thinner atmospheres
-        SetGlow("Planet_Forest_Atmosphere", new Color(0.3f, 0.6f, 1.3f));
-        SetGlow("Planet_GasGiant_Atmosphere", new Color(0.7f, 0.6f, 0.4f));
-        SetGlow("Planet_Desert_Atmosphere", new Color(0.8f, 0.5f, 0.3f));
-        SetGlow("Planet_Ice_Atmosphere", new Color(0.35f, 0.6f, 1.3f));
-        SetGlow("Planet_City_Atmosphere", new Color(0f, 0f, 0f));      // the Moon has no atmosphere
-    }
-
-    static void SetGlow(string mat, Color c)
-    {
-        var m = Mat(mat);
-        if (m == null) return;
-        m.SetColor("_Color", c);
-        EditorUtility.SetDirty(m);
-    }
+    // Background planets are Star-Wars-style generated maps now (SwPlanets), not the real Solar System photos.
+    static void Planets() => SwPlanets.Apply();
 
     // ------------------------------------------------------------------ asteroids
 

@@ -33,3 +33,5 @@ lab6_rebuild.flag
 **/MenuShots/
 lab6_menushot.flag
 lab6_play.flag
+lab6_planets.flag
+**/__pycache__/
