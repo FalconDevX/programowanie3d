@@ -206,8 +206,10 @@ public class Tutorial : MonoBehaviour
         beamMat.mainTexture = BeamTexture();
         float top = BeamHeight + 0.01f;
         float rTop = Mathf.Min(figure.extents.x, 0.2f) * 0.55f;
-        Cone(stage, "Beam", beamMat, 0f, 0.006f, rTop, top, 1f);
-        Cone(stage, "Beam Core", beamMat, 0f, 0.002f, rTop * 0.45f, top, 1.6f);
+        // many nested layers, each with its streaks turned differently - a dense fan of thin rays
+        float[] radius = { 1f, 0.86f, 0.72f, 0.58f, 0.44f, 0.3f, 0.16f };
+        for (int i = 0; i < radius.Length; i++)
+            Cone(stage, "Beam " + i, beamMat, 0f, 0.002f + 0.004f * radius[i], rTop * radius[i], top, 0.55f + 0.25f * (1f - radius[i]), i * 0.137f);
 
         var glowMat = new Material(beamShader) { name = "Projector Glow" };
         glowMat.mainTexture = GlowTexture();
@@ -226,9 +228,9 @@ public class Tutorial : MonoBehaviour
     Transform glowQuad;
 
     // open cone from the emitter up to the figure; vertex alpha = brightness multiplier
-    static void Cone(Transform parent, string name, Material m, float y0, float r0, float r1, float y1, float k)
+    static void Cone(Transform parent, string name, Material m, float y0, float r0, float r1, float y1, float k, float uOffset = 0f)
     {
-        const int Seg = 40;
+        const int Seg = 64;
         var v = new Vector3[(Seg + 1) * 2];
         var uv = new Vector2[v.Length];
         var col = new Color[v.Length];
@@ -239,8 +241,8 @@ public class Tutorial : MonoBehaviour
             var dir = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a));
             v[i * 2] = dir * r0 + Vector3.up * y0;
             v[i * 2 + 1] = dir * r1 + Vector3.up * y1;
-            uv[i * 2] = new Vector2(i / (float)Seg * 3f, 0f);
-            uv[i * 2 + 1] = new Vector2(i / (float)Seg * 3f, 1f);
+            uv[i * 2] = new Vector2(i / (float)Seg * 2f + uOffset, 0f);
+            uv[i * 2 + 1] = new Vector2(i / (float)Seg * 2f + uOffset, 1f);
             col[i * 2] = col[i * 2 + 1] = new Color(1f, 1f, 1f, k);
             if (i < Seg)
             {
@@ -263,18 +265,18 @@ public class Tutorial : MonoBehaviour
     // beam: bright at the emitter, fading upwards, with vertical streaks of light
     static Texture2D BeamTexture()
     {
-        const int W = 128, H = 128;
+        const int W = 256, H = 128;
         var tex = new Texture2D(W, H, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Repeat };
         var px = new Color[W * H];
         var rng = new System.Random(3);
         var streak = new float[W];
         for (int x = 0; x < W; x++) streak[x] = (float)rng.NextDouble();
-        for (int x = 0; x < W; x++) streak[x] = Mathf.Max(streak[x], streak[(x + 1) % W] * 0.8f);
+        // thin, sharp rays: most texels dark, every few a bright line
         for (int y = 0; y < H; y++)
             for (int x = 0; x < W; x++)
             {
                 float v = y / (H - 1f);
-                float s = 0.35f + 0.65f * Mathf.Pow(streak[x], 3f);
+                float s = 0.12f + 0.88f * Mathf.Pow(streak[x], 7f);
                 float c = s * (0.12f + 0.9f * Mathf.Pow(1f - v, 2.2f)) * Mathf.SmoothStep(0f, 1f, (1f - v) / 0.15f);
                 px[y * W + x] = new Color(c, c, c, 1f);
             }
