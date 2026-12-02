@@ -111,6 +111,8 @@ public class GameManager : MonoBehaviour
         chaseCamera.target = player;
         field.Init(level, player, this, chaseCamera.transform, gatePos);
         if (Effects.I != null) Effects.SpaceDust(chaseCamera.transform, Effects.I.particleMaterial);
+        // teal haze, back-lit field, light shafts, sun glare (amount depends on the quality setting)
+        Atmosphere.Create(level, sun, chaseCamera.transform, player, Effects.I != null ? Effects.I.particleMaterial : null);
 
         // finish gate - fixed in the middle of the asteroid field at the end of the route
         Instantiate(finishGatePrefab, gatePos, Quaternion.identity);
@@ -154,6 +156,8 @@ public class GameManager : MonoBehaviour
 
     IEnumerator Countdown()
     {
+        // loading screen: compile shaders and upload every mesh / effect before the countdown starts
+        yield return ShaderWarmup.Run(cam, field, player, distanceText.font);
         player.controlsEnabled = true;
         messageText.text = level.name + "\n<size=30>Reach gate B as fast as you can  ·  W throttle  ·  S brake  ·  SHIFT afterburner  ·  Q missile</size>";
         for (int i = 3; i > 0; i--)
