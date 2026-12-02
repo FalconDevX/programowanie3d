@@ -693,20 +693,27 @@ public static class ModelBuilder
 
     static GameObject PickupPrefab(string name, Color color, float scale)
     {
+        var root = new GameObject(name);
+        if (name == "PickupCrystal")
+        {
+            // nitro: just a glowing crystal icon (with a soft glow behind it), always turned to the player
+            var glowQ = Part("Glow", root.transform, BuiltIn(PrimitiveType.Quad),
+                             Glow(name + "_Glow", new Color(0.35f, 0.9f, 1.6f), FxTex("Assets/Art/FX/EngineHalo.png")),
+                             Vector3.zero, Vector3.zero, Vector3.one * 4.2f * scale);
+            glowQ.AddComponent<FaceCamera>().offset = 0f;
+            var icon = Part("Crystal Icon", root.transform, BuiltIn(PrimitiveType.Quad),
+                            Glow(name + "_Icon", new Color(1.1f, 2.6f, 3.8f), FxTex("Assets/Art/FX/CrystalIcon.png")),
+                            Vector3.zero, Vector3.zero, Vector3.one * 2.6f * scale);
+            icon.AddComponent<FaceCamera>().offset = 0.05f;
+            var pc = root.AddComponent<Pickup>();
+            pc.radius = 1.3f * scale + 0.3f;
+            return SavePrefab(root, name);
+        }
         var crystal = SaveMesh(Crystal(), "Crystal");
         var mat = Lit(name + "_Crystal", color * 0.6f, 0.9f, 0.2f, null, color * 2.5f);
         var halo = Glow(name + "_Halo", color * 1.6f, null, 2.5f);
-        var root = new GameObject(name);
         Part("Crystal", root.transform, crystal, mat, Vector3.zero, Vector3.zero, Vector3.one * scale);
         Part("Halo", root.transform, BuiltIn(PrimitiveType.Sphere), halo, Vector3.zero, Vector3.zero, Vector3.one * 2.6f * scale);
-        if (name == "PickupCrystal")
-        {
-            // nitro: a glowing fuel-can symbol on the front of the crystal, always turned to the player
-            var icon = Part("Fuel Icon", root.transform, BuiltIn(PrimitiveType.Quad),
-                            Glow(name + "_FuelIcon", new Color(2.6f, 3.4f, 4f), FxTex("Assets/Art/FX/FuelIcon.png")),
-                            Vector3.zero, Vector3.zero, Vector3.one * 1.15f * scale);
-            icon.AddComponent<FaceCamera>().offset = 0.75f * scale;
-        }
         if (scale >= 1f)
         {
             // shield pickup: extra ring

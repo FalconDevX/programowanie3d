@@ -659,6 +659,7 @@ public class FieldSpawner : MonoBehaviour
     {
         int n = player.CollisionPoints(pts, radii);
         Vector3 pp = player.transform.position;
+        if ((lastPickupPos - pp).sqrMagnitude > 400f) lastPickupPos = pp;   // first frame / teleport
 
         for (int k = asteroids.Count - 1; k >= 0; k--)
         {
@@ -715,8 +716,10 @@ public class FieldSpawner : MonoBehaviour
         {
             var p = pickups[k];
             if (p == null) continue;
-            float r = p.radius + 1.2f;
-            if ((p.transform.position - pp).sqrMagnitude < r * r)
+            // generous radius (scaled with the pickup) and tested along the whole path flown since the last
+            // frame - at speed the ship used to jump over small pickups between two frames
+            float r = p.radius * p.transform.lossyScale.x + 2.5f;
+            if (SegmentSphere(lastPickupPos, pp, p.transform.position, r, out _))
             {
                 game.PickupCollected(p.shield, p.transform.position);
                 Forget(p.gameObject);
@@ -724,7 +727,10 @@ public class FieldSpawner : MonoBehaviour
                 pickups.RemoveAt(k);
             }
         }
+        lastPickupPos = pp;
     }
+
+    Vector3 lastPickupPos;
 
     void DestroyAsteroid(Asteroid a, bool byPlayer)
     {
