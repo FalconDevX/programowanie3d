@@ -24,6 +24,12 @@ public class Asteroid : MonoBehaviour
         appear = 0f;
     }
 
+    public void ShowInstantly()
+    {
+        appear = 1f;
+        transform.localScale = targetScale;
+    }
+
     void Update()
     {
         transform.Rotate(spin * Time.deltaTime, Space.Self);

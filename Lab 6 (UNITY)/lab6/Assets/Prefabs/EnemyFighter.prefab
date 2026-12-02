@@ -114,6 +114,10 @@ MonoBehaviour:
   health: 2
   velocity: {x: 0, y: 0, z: 0}
   flybyPlayed: 0
+  chaser: 0
+  fireCooldown: 0
+  turnRate: 55
+  huntTime: 24
 --- !u!1 &6534542715763324341
 GameObject:
   m_ObjectHideFlags: 0
@@ -212,7 +216,7 @@ MeshRenderer:
   m_RenderingLayerMask: 1
   m_RendererPriority: 0
   m_Materials:
-  - {fileID: -5255549306233620757, guid: 92841f1623c265be1b4454d9610a8421, type: 3}
+  - {fileID: 2100000, guid: f82e8668d99abfb47b04d36a6d7299f5, type: 2}
   m_StaticBatchInfo:
     firstSubMesh: 0
     subMeshCount: 0

@@ -9,15 +9,110 @@ public class Effects : MonoBehaviour
     public Material debrisMaterial;     // rock material (asteroid debris)
     public Mesh debrisMesh;
 
-    ParticleSystem fire, sparks, debris, smoke;
+    ParticleSystem fire, sparks, debris, smoke, flash, shockwave, embers, dust;
+    ParticleSystem flipFire, flipSmoke;   // rendered flipbook explosions (null if the materials are missing)
+    Material fireMat, flashMat, ringMat;
 
-    void Awake()
+    // short-lived point lights that light up nearby asteroids and ships during a blast
+    struct Burst { public Light light; public float t, life, peak; }
+    readonly Burst[] lights = new Burst[6];
+    int nextLight;
+    ChaseCamera chase;
+
+    void Awake() => Init();
+
+    // (re)creates everything - also called lazily if a hot script reload wiped the runtime fields
+    void Init()
     {
         I = this;
-        fire = CreateSystem("Fire", 400, true);
-        sparks = CreateSystem("Sparks", 600, true);
-        smoke = CreateSystem("Smoke", 300, true);
-        debris = CreateSystem("Debris", 300, false);
+        // HDR copies of the glow material - values above 1 drive the Bloom post-process
+        fireMat = Boosted(particleMaterial, 2.2f);
+        flashMat = Boosted(particleMaterial, 9f);
+        ringMat = Boosted(particleMaterial, 3.5f);
+        ringMat.mainTexture = RingTexture();
+
+        fire = CreateSystem("Fire", 900, true);
+        sparks = CreateSystem("Sparks", 1200, true);
+        smoke = CreateSystem("Smoke", 500, true);
+        debris = CreateSystem("Debris", 400, false);
+        flash = CreateSystem("Flash", 60, true);
+        shockwave = CreateSystem("Shockwave", 40, true);
+        embers = CreateSystem("Embers", 800, true);
+        // sun-lit, alpha-blended rock dust (Resources/Lab6_Dust, made by RealismSetup); additive fallback
+        var dustMat = Resources.Load<Material>("Lab6_Dust");
+        dust = CreateSystem("Dust", 700, dustMat == null);
+        if (dustMat != null) dust.GetComponent<ParticleSystemRenderer>().material = dustMat;
+        var dc = dust.colorOverLifetime;
+        dc.enabled = true;
+        var gdust = new Gradient();
+        gdust.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                      new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(0.6f, 0.08f), new GradientAlphaKey(0.35f, 0.5f), new GradientAlphaKey(0f, 1f) });
+        dc.color = gdust;
+        var dsz = dust.sizeOverLifetime;
+        dsz.enabled = true;
+        dsz.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(new Keyframe(0f, 0.35f, 4f, 4f), new Keyframe(0.3f, 0.85f), new Keyframe(1f, 1.4f)));
+        var drot = dust.rotationOverLifetime;
+        drot.enabled = true;
+        drot.z = new ParticleSystem.MinMaxCurve(-0.4f, 0.4f);
+        var dlim = dust.limitVelocityOverLifetime;
+        dlim.enabled = true;
+        dlim.limit = 0.5f;
+        dlim.dampen = 0.03f;
+
+        flipFire = FlipbookSystem("Flipbook Fireball", Resources.Load<Material>("Lab6_ExplosionFlip"), 1.25f);
+        flipSmoke = FlipbookSystem("Flipbook Smoke", Resources.Load<Material>("Lab6_SmokeFlip"), 1.5f);
+
+        fire.GetComponent<ParticleSystemRenderer>().material = fireMat;
+        flash.GetComponent<ParticleSystemRenderer>().material = flashMat;
+        shockwave.GetComponent<ParticleSystemRenderer>().material = ringMat;
+
+        // flash: blinding core that fades almost instantly
+        var flc = flash.colorOverLifetime;
+        flc.enabled = true;
+        var gf = new Gradient();
+        gf.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(new Color(1f, 0.7f, 0.35f), 1f) },
+                   new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(0f, 1f) });
+        flc.color = gf;
+        var fls = flash.sizeOverLifetime;
+        fls.enabled = true;
+        fls.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.EaseInOut(0f, 0.6f, 1f, 1.3f));
+
+        // shockwave: a ring that races outwards and thins out
+        var swc = shockwave.colorOverLifetime;
+        swc.enabled = true;
+        var gw = new Gradient();
+        gw.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                   new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(0.6f, 0.35f), new GradientAlphaKey(0f, 1f) });
+        swc.color = gw;
+        var sws = shockwave.sizeOverLifetime;
+        sws.enabled = true;
+        var ring = new AnimationCurve(new Keyframe(0f, 0.05f, 6f, 6f), new Keyframe(0.35f, 0.75f, 1f, 1f), new Keyframe(1f, 1f, 0.2f, 0f));
+        sws.size = new ParticleSystem.MinMaxCurve(1f, ring);
+
+        // embers: hot fragments that keep glowing and slowly drift away
+        var er = embers.GetComponent<ParticleSystemRenderer>();
+        er.renderMode = ParticleSystemRenderMode.Stretch;
+        er.velocityScale = 0.12f;
+        er.lengthScale = 1f;
+        // no drag in space: embers fly straight out and burn out (they used to slow down and hover around)
+        var ec = embers.colorOverLifetime;
+        ec.enabled = true;
+        var ge = new Gradient();
+        ge.SetKeys(new[] { new GradientColorKey(new Color(1f, 0.95f, 0.7f), 0f), new GradientColorKey(new Color(1f, 0.5f, 0.15f), 0.4f),
+                           new GradientColorKey(new Color(0.7f, 0.12f, 0.04f), 1f) },
+                   new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(0.9f, 0.6f), new GradientAlphaKey(0f, 1f) });
+        ec.color = ge;
+
+        for (int i = 0; i < lights.Length; i++)
+        {
+            var lgo = new GameObject("Blast Light " + i);
+            lgo.transform.SetParent(transform, false);
+            var l = lgo.AddComponent<Light>();
+            l.type = LightType.Point;
+            l.shadows = LightShadows.None;
+            l.enabled = false;
+            lights[i].light = l;
+        }
 
         var r = sparks.GetComponent<ParticleSystemRenderer>();
         r.renderMode = ParticleSystemRenderMode.Stretch;
@@ -32,9 +127,9 @@ public class Effects : MonoBehaviour
         var rot = debris.rotationOverLifetime;
         rot.enabled = true;
         rot.separateAxes = true;
-        rot.x = new ParticleSystem.MinMaxCurve(-4f, 4f);
-        rot.y = new ParticleSystem.MinMaxCurve(-4f, 4f);
-        rot.z = new ParticleSystem.MinMaxCurve(-4f, 4f);
+        rot.x = new ParticleSystem.MinMaxCurve(-0.6f, 0.6f);   // slow tumble (rad/s) - they used to spin like crazy
+        rot.y = new ParticleSystem.MinMaxCurve(-0.6f, 0.6f);
+        rot.z = new ParticleSystem.MinMaxCurve(-0.6f, 0.6f);
         var dm = debris.main;
         dm.startRotation3D = true;
         dm.startRotationX = new ParticleSystem.MinMaxCurve(0, 6.28f);
@@ -68,11 +163,149 @@ public class Effects : MonoBehaviour
         smc.enabled = true;
         var gd = new Gradient();
         gd.SetKeys(new[] { new GradientColorKey(new Color(0.35f, 0.3f, 0.3f), 0f), new GradientColorKey(new Color(0.1f, 0.1f, 0.12f), 1f) },
-                   new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(0.25f, 0.2f), new GradientAlphaKey(0f, 1f) });
+                   new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(0.4f, 0.15f), new GradientAlphaKey(0f, 1f) });
         smc.color = gd;
         var sms = smoke.sizeOverLifetime;
         sms.enabled = true;
-        sms.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0.5f, 1f, 1.4f));
+        sms.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0.5f, 1f, 2.2f));
+    }
+
+    static Material Boosted(Material src, float intensity)
+    {
+        var m = new Material(src);
+        Color c = src.HasProperty("_Color") ? src.GetColor("_Color") : Color.white;
+        m.SetColor("_Color", new Color(c.r * intensity, c.g * intensity, c.b * intensity, c.a));
+        return m;
+    }
+
+    static Texture2D RingTexture()
+    {
+        const int n = 128;
+        var t = new Texture2D(n, n, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
+        var px = new Color[n * n];
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++)
+            {
+                float r = new Vector2(x - n / 2f + 0.5f, y - n / 2f + 0.5f).magnitude / (n / 2f);
+                float ringA = Mathf.Exp(-Mathf.Pow((r - 0.82f) / 0.07f, 2f));        // sharp bright edge
+                float inner = Mathf.Clamp01(1f - r / 0.82f) * 0.12f;                   // faint heat haze inside
+                px[y * n + x] = new Color(1f, 1f, 1f, Mathf.Clamp01(ringA + inner) * (r < 1f ? 1f : 0f));
+            }
+        t.SetPixels(px);
+        t.Apply();
+        return t;
+    }
+
+    void Update()
+    {
+        float dt = Time.deltaTime;
+        for (int i = 0; i < lights.Length; i++)
+        {
+            if (lights[i].light == null || !lights[i].light.enabled) continue;
+            lights[i].t += dt;
+            float k = lights[i].t / lights[i].life;
+            if (k >= 1f) { lights[i].light.enabled = false; continue; }
+            lights[i].light.intensity = lights[i].peak * (1f - k) * (1f - k);
+        }
+    }
+
+    void FlashLight(Vector3 pos, float range, float intensity, Color color, float life)
+    {
+        ref var b = ref lights[nextLight];
+        nextLight = (nextLight + 1) % lights.Length;
+        b.light.transform.position = pos;
+        b.light.range = range;
+        b.light.color = color;
+        b.light.intensity = intensity;
+        b.light.enabled = true;
+        b.t = 0f;
+        b.life = life;
+        b.peak = intensity;
+    }
+
+    // the closer the blast, the harder the camera shakes
+    void ShakeFrom(Vector3 pos, float strength)
+    {
+        if (chase == null && Camera.main != null) chase = Camera.main.GetComponent<ChaseCamera>();
+        if (chase == null) return;
+        float d = (chase.transform.position - pos).magnitude;
+        float s = strength / (1f + d / 18f);
+        if (s > 0.08f) chase.Shake(Mathf.Min(s, 2.2f));
+    }
+
+    static void EmitFixed(ParticleSystem ps, Vector3 pos, float size, float life, Color color, Vector3 velocity)
+    {
+        var p = new ParticleSystem.EmitParams { applyShapeToPosition = false, position = pos, velocity = velocity,
+                                                startSize = size, startLifetime = life, startColor = color,
+                                                rotation = Random.Range(0f, 360f) };
+        ps.Emit(p, 1);
+    }
+
+    System.Collections.IEnumerator Aftershocks(Vector3 pos, float scale, Vector3 drift)
+    {
+        int n = scale > 1.5f ? 4 : (scale > 1f ? 3 : 2);
+        float t0 = 0f;
+        for (int i = 0; i < n; i++)
+        {
+            float wait = Random.Range(0.06f, 0.16f);
+            yield return new WaitForSeconds(wait);
+            t0 += wait;
+            Vector3 p = pos + drift * t0 + Random.insideUnitSphere * scale * 1.6f;
+            float s = scale * Random.Range(0.35f, 0.6f);
+            EmitFixed(flash, p, 4f * s, 0.1f, Color.white, drift);
+            EmitFlip(flipFire, p, 1, new Vector2(4f, 6f) * s, new Vector2(1f, 1.4f), Color.white, drift, s);
+            Emit(fire, p, Mathf.RoundToInt(10 + 6 * s), new Vector2(1f, 4f) * s, new Vector2(1f, 2.6f) * s,
+                 new Vector2(0.3f, 0.7f), Color.white, drift * 0.6f);
+            Emit(sparks, p, 12, new Vector2(8f, 24f), new Vector2(0.06f, 0.15f), new Vector2(0.2f, 0.6f), Color.white, drift * 0.5f);
+            FlashLight(p, 10f * s + 6f, 4f * s, new Color(1f, 0.6f, 0.3f), 0.25f);
+        }
+    }
+
+    // 5x5 flipbook played once over each particle's lifetime; grows a little and fades out at the very end
+    ParticleSystem FlipbookSystem(string name, Material mat, float grow)
+    {
+        if (mat == null) return null;
+        var ps = CreateSystem(name, 120, false);
+        ps.GetComponent<ParticleSystemRenderer>().material = mat;
+        var tsa = ps.textureSheetAnimation;
+        tsa.enabled = true;
+        tsa.numTilesX = 5;
+        tsa.numTilesY = 5;
+        tsa.animation = ParticleSystemAnimationType.WholeSheet;
+        tsa.frameOverTime = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0f, 1f, 1f));
+        var sz = ps.sizeOverLifetime;
+        sz.enabled = true;
+        sz.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(new Keyframe(0f, 0.75f, 2f, 2f), new Keyframe(1f, grow)));
+        var col = ps.colorOverLifetime;
+        col.enabled = true;
+        var g = new Gradient();
+        g.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                  new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(1f, 0.75f), new GradientAlphaKey(0f, 1f) });
+        col.color = g;
+        var rot = ps.rotationOverLifetime;
+        rot.enabled = true;
+        rot.z = new ParticleSystem.MinMaxCurve(-0.35f, 0.35f);
+        return ps;
+    }
+
+    static void EmitFlip(ParticleSystem ps, Vector3 pos, int count, Vector2 size, Vector2 life, Color color, Vector3 drift, float spread)
+    {
+        if (ps == null) return;
+        for (int i = 0; i < count; i++)
+        {
+            Vector3 dir = Random.onUnitSphere;
+            var p = new ParticleSystem.EmitParams
+            {
+                applyShapeToPosition = false,
+                position = pos + dir * spread * Random.value,
+                velocity = drift + dir * spread * Random.Range(0.3f, 1.2f),
+                startSize = Random.Range(size.x, size.y),
+                startLifetime = Random.Range(life.x, life.y),
+                startColor = color,
+                rotation = Random.Range(0f, 360f),
+            };
+            ps.Emit(p, 1);
+        }
     }
 
     ParticleSystem CreateSystem(string name, int max, bool glow)
@@ -113,41 +346,99 @@ public class Effects : MonoBehaviour
         }
     }
 
-    // Explosion of the given scale; drift = velocity of the object (e.g. an enemy) so the cloud keeps moving
+    // Explosion of the given scale; drift = velocity of the object (e.g. an enemy) so the cloud keeps moving.
+    // Layers: blinding flash + light, expanding shockwave ring, fireball, sparks, glowing embers, smoke,
+    // rock debris and a few delayed secondary blasts.
+    static bool Ready()
+    {
+        if (I == null) return false;
+        if (I.fire == null || I.dust == null) I.Init();   // fields are lost on a hot script reload
+        return true;
+    }
+
+    // Shattered asteroid: rock doesn't burn in vacuum - a brief impact flash, sparks, glowing grit and an
+    // expanding cloud of sun-lit dust; the big chunks themselves are real objects (see Fragment).
+    public static void RockBurst(Vector3 pos, float scale)
+    {
+        if (!Ready()) return;
+        EmitFixed(I.flash, pos, 3.5f * scale, 0.09f, new Color(1f, 0.9f, 0.75f), Vector3.zero);
+        I.FlashLight(pos, 12f * scale + 8f, 3.5f * scale, new Color(1f, 0.85f, 0.65f), 0.3f);
+        Emit(I.sparks, pos, Mathf.RoundToInt(20 + 14 * scale), new Vector2(10f, 34f) * Mathf.Sqrt(scale), new Vector2(0.06f, 0.16f),
+             new Vector2(0.25f, 0.8f), Color.white, Vector3.zero);
+        Emit(I.embers, pos, Mathf.RoundToInt(6 + 5 * scale), new Vector2(12f, 30f) * Mathf.Sqrt(scale), new Vector2(0.08f, 0.18f),
+             new Vector2(0.4f, 0.9f), Color.white, Vector3.zero);
+        if (I.flipSmoke != null)
+            EmitFlip(I.flipSmoke, pos, 2 + Mathf.RoundToInt(scale * 0.6f), new Vector2(4f, 6.5f) * scale, new Vector2(1.6f, 2.4f),
+                     new Color(0.62f, 0.58f, 0.54f), Vector3.zero, scale * 1.2f);
+        Emit(I.dust, pos, Mathf.RoundToInt(6 + 4 * scale), new Vector2(3f, 9f) * Mathf.Sqrt(scale), new Vector2(2f, 4.5f) * scale,
+             new Vector2(1.4f, 2.8f), new Color(0.55f, 0.52f, 0.49f), Vector3.zero);
+        Emit(I.debris, pos, Mathf.RoundToInt(14 + 8 * scale), new Vector2(14f, 36f) * Mathf.Sqrt(scale), new Vector2(0.08f, 0.3f) * scale,
+             new Vector2(0.8f, 1.6f), Color.white, Vector3.zero);
+        I.ShakeFrom(pos, 0.5f * scale);
+    }
+
     public static void Explosion(Vector3 pos, float scale, bool withDebris = true, Vector3 drift = default)
     {
-        if (I == null) return;
-        Emit(I.fire, pos, Mathf.RoundToInt(18 + 10 * scale), new Vector2(1.5f, 6f) * scale, new Vector2(1.2f, 3.2f) * scale,
-             new Vector2(0.4f, 1.0f), Color.white, drift * 0.5f);
-        Emit(I.sparks, pos, Mathf.RoundToInt(25 + 10 * scale), new Vector2(10f, 32f) * Mathf.Sqrt(scale), new Vector2(0.08f, 0.2f),
-             new Vector2(0.3f, 0.9f), Color.white, drift * 0.5f);
-        Emit(I.smoke, pos, Mathf.RoundToInt(6 + 4 * scale), new Vector2(0.5f, 2.5f) * scale, new Vector2(2f, 4f) * scale,
+        if (!Ready()) return;
+        Vector3 d = drift * 0.5f;
+
+        EmitFixed(I.flash, pos, 7f * scale, 0.14f, Color.white, d);
+        EmitFixed(I.flash, pos, 16f * scale, 0.22f, new Color(1f, 0.55f, 0.25f, 0.5f), d);
+        EmitFixed(I.shockwave, pos, 18f * scale, 0.55f, new Color(1f, 0.8f, 0.55f), d);
+        I.FlashLight(pos, 22f * scale + 10f, 10f * scale, new Color(1f, 0.62f, 0.3f), 0.55f);
+
+        // rendered fireball flipbook (fire -> smoke) as the main body, a few procedural flames for the hot core
+        bool flip = I.flipFire != null;
+        if (flip)
+        {
+            EmitFlip(I.flipFire, pos, 2 + Mathf.RoundToInt(scale), new Vector2(5f, 8f) * scale, new Vector2(1.3f, 1.8f), Color.white, d, scale * 1.3f);
+            EmitFlip(I.flipSmoke, pos, 1 + Mathf.RoundToInt(scale * 0.5f), new Vector2(7f, 10f) * scale, new Vector2(2f, 2.8f),
+                     new Color(0.25f, 0.23f, 0.22f), d * 0.8f, scale);
+        }
+        Emit(I.fire, pos, Mathf.RoundToInt((flip ? 8 : 26) + (flip ? 5 : 16) * scale), new Vector2(2f, 8f) * scale, new Vector2(1.3f, 3.4f) * scale,
+             new Vector2(0.3f, 0.75f), Color.white, d);   // no oxygen - the fireball burns out fast
+        Emit(I.sparks, pos, Mathf.RoundToInt(45 + 20 * scale), new Vector2(12f, 40f) * Mathf.Sqrt(scale), new Vector2(0.08f, 0.22f),
+             new Vector2(0.3f, 1.0f), Color.white, d);
+        Emit(I.embers, pos, Mathf.RoundToInt(20 + 12 * scale), new Vector2(10f, 28f) * Mathf.Sqrt(scale), new Vector2(0.1f, 0.25f),
+             new Vector2(0.7f, 1.5f), Color.white, d);
+        Emit(I.smoke, pos, Mathf.RoundToInt(4 + 3 * scale), new Vector2(0.5f, 3f) * scale, new Vector2(2.5f, 5f) * scale,
              new Vector2(1.2f, 2.4f), Color.white, drift * 0.3f);
+        Emit(I.dust, pos, Mathf.RoundToInt(10 + 6 * scale), new Vector2(1f, 4.5f) * scale, new Vector2(2.5f, 5f) * scale,
+             new Vector2(2.5f, 4.5f), new Color(0.16f, 0.15f, 0.14f), drift * 0.4f);   // dark soot
         if (withDebris)
-            Emit(I.debris, pos, Mathf.RoundToInt(6 + 5 * scale), new Vector2(3f, 12f) * Mathf.Sqrt(scale), new Vector2(0.15f, 0.5f) * scale,
-                 new Vector2(1.2f, 2.5f), Color.white, drift * 0.5f);
+            Emit(I.debris, pos, Mathf.RoundToInt(10 + 7 * scale), new Vector2(12f, 32f) * Mathf.Sqrt(scale), new Vector2(0.15f, 0.55f) * scale,
+                 new Vector2(0.8f, 1.6f), Color.white, d);
+
+        I.StartCoroutine(I.Aftershocks(pos, scale, d));
+        I.ShakeFrom(pos, 0.9f * scale);
     }
 
     // Big blue-white shockwave of a proton torpedo
     public static void TorpedoBlast(Vector3 pos, float radius)
     {
-        if (I == null) return;
-        Emit(I.fire, pos, 40, new Vector2(radius * 0.8f, radius * 1.6f), new Vector2(2f, 5f), new Vector2(0.3f, 0.7f),
-             new Color(0.6f, 0.8f, 1f), Vector3.zero);
-        Emit(I.sparks, pos, 90, new Vector2(30f, 70f), new Vector2(0.1f, 0.25f), new Vector2(0.4f, 0.9f), new Color(0.7f, 0.9f, 1f), Vector3.zero);
+        if (!Ready()) return;
+        var blue = new Color(0.6f, 0.8f, 1f);
+        EmitFixed(I.flash, pos, radius * 1.4f, 0.2f, Color.white, Vector3.zero);
+        EmitFixed(I.flash, pos, radius * 3f, 0.35f, new Color(0.5f, 0.7f, 1f, 0.6f), Vector3.zero);
+        EmitFixed(I.shockwave, pos, radius * 2.6f, 0.7f, blue, Vector3.zero);
+        EmitFixed(I.shockwave, pos, radius * 4.2f, 1.0f, new Color(0.45f, 0.65f, 1f, 0.6f), Vector3.zero);
+        I.FlashLight(pos, radius * 5f, 22f, new Color(0.65f, 0.8f, 1f), 0.8f);
+        Emit(I.fire, pos, 60, new Vector2(radius * 0.8f, radius * 1.6f), new Vector2(2f, 5f), new Vector2(0.3f, 0.8f), blue, Vector3.zero);
+        Emit(I.sparks, pos, 140, new Vector2(30f, 80f), new Vector2(0.1f, 0.28f), new Vector2(0.4f, 1.1f), new Color(0.7f, 0.9f, 1f), Vector3.zero);
+        Emit(I.embers, pos, 60, new Vector2(8f, 22f), new Vector2(0.12f, 0.3f), new Vector2(1.5f, 3.5f), new Color(0.75f, 0.9f, 1f), Vector3.zero);
         Explosion(pos, 2.2f, false);
     }
 
     public static void HitSparks(Vector3 pos, Color color)
     {
-        if (I == null) return;
+        if (!Ready()) return;
         Emit(I.sparks, pos, 10, new Vector2(6f, 18f), new Vector2(0.06f, 0.14f), new Vector2(0.15f, 0.4f), color, Vector3.zero);
         Emit(I.fire, pos, 2, new Vector2(0.5f, 1f), new Vector2(0.6f, 1.0f), new Vector2(0.1f, 0.2f), color, Vector3.zero);
     }
 
     public static void PickupFlash(Vector3 pos, Color color)
     {
-        if (I == null) return;
+        if (!Ready()) return;
         Emit(I.sparks, pos, 24, new Vector2(4f, 14f), new Vector2(0.06f, 0.16f), new Vector2(0.3f, 0.6f), color, Vector3.zero);
     }
 

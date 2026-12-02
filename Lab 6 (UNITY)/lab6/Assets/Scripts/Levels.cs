@@ -47,6 +47,20 @@ public static class Levels
 
     public static int Best(int level) => PlayerPrefs.GetInt("best_" + level, 0);
 
+    // best race time from A to B in seconds (0 = none yet)
+    public static float BestTime(int level) => PlayerPrefs.GetFloat("besttime_" + level, 0f);
+
+    public static bool SaveBestTime(int level, float time)
+    {
+        float b = BestTime(level);
+        if (b > 0f && time >= b) return false;
+        PlayerPrefs.SetFloat("besttime_" + level, time);
+        PlayerPrefs.Save();
+        return true;
+    }
+
+    public static string FormatTime(float t) => $"{(int)(t / 60f):00}:{t % 60f:00.00}";
+
     public static bool SaveBest(int level, int score)
     {
         if (score <= Best(level)) return false;
@@ -62,6 +76,7 @@ public static class GameState
     public static int level;          // index 0..4
     public static int score;
     public static int kills;
+    public static float time;         // race time of the last flight (0 = not finished)
     public static bool victory;       // the last level was completed
     public static bool newRecord;
 }

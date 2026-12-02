@@ -4836,7 +4836,7 @@ MonoBehaviour:
     m_HorizontalOverflow: 1
     m_VerticalOverflow: 1
     m_LineSpacing: 1
-  m_Text: "MOUSE  aim & steer   \xB7   LMB / SPACE  lasers   \xB7   RMB / F  torpedo   \xB7   V  view   \xB7   ESC  pause"
+  m_Text: "MOUSE  steer   \xB7   LMB / SPACE  lasers   \xB7   RMB / F  torpedo   \xB7   W / S  throttle   \xB7   SHIFT  boost   \xB7   A / D  roll   \xB7   Q  missile   \xB7   V  view   \xB7   ESC  pause"
 --- !u!222 &1446425027
 CanvasRenderer:
   m_ObjectHideFlags: 0

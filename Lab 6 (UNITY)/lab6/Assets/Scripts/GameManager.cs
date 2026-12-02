@@ -51,8 +51,25 @@ public class GameManager : MonoBehaviour
     float avgDt = 0.016f;
     bool targetInLine;
     bool boundaryMsg;
+    bool hudHidden;      // after the hyperspace jump only the background and the level-complete panel stay
 
-    public int Score => Mathf.RoundToInt(Mathf.Max(0f, player.Z) * 0.5f) + bonusPoints;
+    // race from A (start, origin) to B (finish gate)
+    Vector3 gatePos;
+    float raceTime, startDist;
+    const float GateRadius = 12f;
+    RectTransform bMarker, bArrow;
+    Text bLabel;
+    RectTransform leadMarker, lockMarker, heatFill;
+    // minimalist reticle (4 short ticks + dot) and the red X kill marker
+    readonly Image[] reticleTicks = new Image[5];
+    readonly RectTransform[] killTicks = new RectTransform[4];
+    RectTransform killMarker;
+    float killTime = -10f;
+    readonly System.Collections.Generic.List<RectTransform> threatArrows = new System.Collections.Generic.List<RectTransform>();
+    Image heatFillImg, heatBg;
+    const float StickRadius = 120f;   // canvas units: how far the stick dot can move from the reticle
+
+    public int Score => bonusPoints;
 
     void Start()
     {
@@ -78,15 +95,22 @@ public class GameManager : MonoBehaviour
         }
 
         player.speed = level.speed;
+        player.baseSpeed = level.speed;
+        gatePos = new Vector3(0f, 0f, level.length);
+        startDist = level.length;
+        GameState.time = 0f;
         player.field = field;
         player.shields = PlayerShip.MaxShields;
         player.torpedoes = PlayerShip.MaxTorpedoes;
+        player.missiles = PlayerShip.MaxMissiles;
         chaseCamera.target = player;
-        field.Init(level, player, this, chaseCamera.transform);
+        field.Init(level, player, this, chaseCamera.transform, gatePos);
         if (Effects.I != null) Effects.SpaceDust(chaseCamera.transform, Effects.I.particleMaterial);
 
         // finish gate - fixed in the middle of the asteroid field at the end of the route
-        Instantiate(finishGatePrefab, new Vector3(0f, 0f, level.length), Quaternion.identity);
+        Instantiate(finishGatePrefab, gatePos, Quaternion.identity);
+        CreateGateMarker();
+        CreateLeadMarker();
 
         levelText.text = $"LEVEL {GameState.level + 1}/{Levels.All.Length}  ·  {level.name}";
         ShowPanel(pausePanel, false);
@@ -103,6 +127,7 @@ public class GameManager : MonoBehaviour
     void OnDestroy()
     {
         Settings.Changed -= OnSettingsChanged;
+        SoundManager.Muffle(false);   // menus are never muffled
         Time.timeScale = 1f;
         Cursor.visible = true;
         Cursor.lockState = CursorLockMode.None;
@@ -123,7 +148,7 @@ public class GameManager : MonoBehaviour
     IEnumerator Countdown()
     {
         player.controlsEnabled = true;
-        messageText.text = level.name + "\n<size=30>" + level.description + "</size>";
+        messageText.text = level.name + "\n<size=30>Reach gate B as fast as you can  ·  W throttle  ·  S brake  ·  SHIFT afterburner  ·  Q missile</size>";
         for (int i = 3; i > 0; i--)
         {
             countdownText.text = i.ToString();
@@ -150,7 +175,7 @@ public class GameManager : MonoBehaviour
                 if (State == GameStateKind.Paused) Resume();
                 else if (State == GameStateKind.Playing || State == GameStateKind.Countdown) Pause();
             }
-            if (kb.vKey.wasPressedThisFrame && State != GameStateKind.Paused)
+            if (kb.vKey.wasPressedThisFrame && State != GameStateKind.Paused && State != GameStateKind.Completed)
                 Settings.CockpitView = !Settings.CockpitView;
         }
 
@@ -159,22 +184,237 @@ public class GameManager : MonoBehaviour
         if (flying && Cursor.lockState != CursorLockMode.Locked && Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame)
             LockCursor(true);
 
-        if (State == GameStateKind.Playing && player.Z >= level.length) Complete();
+        if (State == GameStateKind.Playing)
+        {
+            raceTime += Time.deltaTime;
+            if ((player.transform.position - gatePos).magnitude < GateRadius) Complete();
+        }
 
         // warning at the edge of the asteroid field
         bool edge = State == GameStateKind.Playing && player.AtBoundary;
         if (edge && messageText.text.Length == 0) { messageText.text = "FIELD BOUNDARY"; boundaryMsg = true; }
         else if (!edge && boundaryMsg) { if (messageText.text == "FIELD BOUNDARY") messageText.text = ""; boundaryMsg = false; }
 
-        // completed level: the starfighter speeds up and flies away
-
-        UpdateHud();
+        if (!hudHidden) UpdateHud();
     }
 
     void LateUpdate()
     {
         if (planet != null) planet.position = cam.transform.position + planetOffset;
+        if (hudHidden) return;
         UpdateCrosshair();
+        UpdateGateMarker();
+        UpdateThreatArrows();
+    }
+
+    // red arrows on the screen edge pointing at enemies that are off-screen (or behind)
+    void UpdateThreatArrows()
+    {
+        bool show = State == GameStateKind.Playing;
+        int used = 0;
+        if (show)
+        {
+            const float margin = 60f;
+            Vector2 centre = new Vector2(Screen.width, Screen.height) * 0.5f;
+            foreach (var e in field.Enemies)
+            {
+                if (e == null) continue;
+                Vector3 sp = cam.WorldToScreenPoint(e.transform.position);
+                bool behind = sp.z < 0f;
+                if (!behind && sp.x > margin && sp.x < Screen.width - margin && sp.y > margin && sp.y < Screen.height - margin) continue;
+                if (behind) sp = new Vector3(Screen.width - sp.x, Screen.height - sp.y, 0f);
+                Vector2 dir = (Vector2)sp - centre;
+                if (dir.sqrMagnitude < 1f) dir = Vector2.down;
+                float k = Mathf.Min((centre.x - margin) / Mathf.Max(1e-3f, Mathf.Abs(dir.x)), (centre.y - margin) / Mathf.Max(1e-3f, Mathf.Abs(dir.y)));
+                Vector2 edge = centre + dir * k;
+                var arrow = ThreatArrow(used++);
+                arrow.gameObject.SetActive(true);
+                if (RectTransformUtility.ScreenPointToLocalPointInRectangle(canvasRect, edge, cam, out Vector2 local))
+                    arrow.anchoredPosition = local;
+                float ang = Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg;
+                var glyph = arrow.GetChild(0) as RectTransform;
+                glyph.localRotation = Quaternion.Euler(0f, 0f, ang);
+                float d = (e.transform.position - player.transform.position).magnitude;
+                var label = arrow.GetChild(1).GetComponent<Text>();
+                label.text = $"{d:0} m";
+                label.rectTransform.anchoredPosition = -dir.normalized * 38f;
+                // closer = bigger and brighter; chasers pulse
+                float near = Mathf.InverseLerp(350f, 40f, d);
+                arrow.localScale = Vector3.one * Mathf.Lerp(0.8f, 1.25f, near);
+                var g = glyph.GetComponent<Text>();
+                float pulse = e.Hunting ? 0.75f + 0.25f * Mathf.Sin(Time.time * 8f) : 1f;
+                g.color = new Color(Danger.r, Danger.g, Danger.b, Mathf.Lerp(0.55f, 1f, near) * pulse);
+            }
+        }
+        for (int i = used; i < threatArrows.Count; i++) threatArrows[i].gameObject.SetActive(false);
+    }
+
+    RectTransform ThreatArrow(int i)
+    {
+        while (threatArrows.Count <= i)
+        {
+            var root = new GameObject("Threat Arrow", typeof(RectTransform)).GetComponent<RectTransform>();
+            root.SetParent(canvasRect, false);
+            root.sizeDelta = new Vector2(60f, 60f);
+            var glyph = new GameObject("Glyph", typeof(RectTransform)).AddComponent<Text>();
+            glyph.rectTransform.SetParent(root, false);
+            glyph.rectTransform.sizeDelta = new Vector2(60f, 60f);
+            glyph.font = distanceText.font;
+            glyph.fontSize = 54;
+            glyph.fontStyle = FontStyle.Bold;
+            glyph.text = ">";
+            glyph.alignment = TextAnchor.MiddleCenter;
+            glyph.raycastTarget = false;
+            var label = new GameObject("Distance", typeof(RectTransform)).AddComponent<Text>();
+            label.rectTransform.SetParent(root, false);
+            label.rectTransform.sizeDelta = new Vector2(120f, 30f);
+            label.font = distanceText.font;
+            label.fontSize = 20;
+            label.alignment = TextAnchor.MiddleCenter;
+            label.color = new Color(1f, 0.6f, 0.55f, 0.9f);
+            label.horizontalOverflow = HorizontalWrapMode.Overflow;
+            label.raycastTarget = false;
+            threatArrows.Add(root);
+        }
+        return threatArrows[i];
+    }
+
+    // ------------------------------------------------------------------ marker of point B
+
+    void CreateGateMarker()
+    {
+        var font = distanceText.font;
+        bMarker = new GameObject("Gate Marker", typeof(RectTransform)).GetComponent<RectTransform>();
+        bMarker.SetParent(canvasRect, false);
+        bMarker.gameObject.layer = canvasRect.gameObject.layer;
+        bMarker.sizeDelta = new Vector2(200f, 80f);
+        var ring = new GameObject("Ring", typeof(RectTransform)).AddComponent<Image>();
+        ring.rectTransform.SetParent(bMarker, false);
+        ring.sprite = crosshairFar.GetComponent<Image>().sprite;
+        ring.color = new Color(1f, 0.7f, 0.3f, 0.9f);
+        ring.rectTransform.sizeDelta = new Vector2(44f, 44f);
+        ring.raycastTarget = false;
+        bLabel = new GameObject("Label", typeof(RectTransform)).AddComponent<Text>();
+        bLabel.rectTransform.SetParent(bMarker, false);
+        bLabel.rectTransform.anchoredPosition = new Vector2(0f, -46f);
+        bLabel.rectTransform.sizeDelta = new Vector2(240f, 40f);
+        bLabel.font = font;
+        bLabel.fontSize = 24;
+        bLabel.alignment = TextAnchor.MiddleCenter;
+        bLabel.color = new Color(1f, 0.78f, 0.45f);
+        bLabel.horizontalOverflow = HorizontalWrapMode.Overflow;
+        bLabel.raycastTarget = false;
+        var arrow = new GameObject("Arrow", typeof(RectTransform)).AddComponent<Text>();
+        bArrow = arrow.rectTransform;
+        bArrow.SetParent(bMarker, false);
+        bArrow.sizeDelta = new Vector2(60f, 60f);
+        arrow.font = font;
+        arrow.fontSize = 56;
+        arrow.text = ">";
+        arrow.alignment = TextAnchor.MiddleCenter;
+        arrow.color = new Color(1f, 0.7f, 0.3f);
+        arrow.raycastTarget = false;
+    }
+
+    void CreateLeadMarker()
+    {
+        var img = new GameObject("Lead Marker", typeof(RectTransform)).AddComponent<Image>();
+        leadMarker = img.rectTransform;
+        leadMarker.SetParent(crosshairFar.parent, false);
+        img.sprite = crosshairNear.GetComponent<Image>().sprite;
+        img.material = crosshairNear.GetComponent<Image>().material;
+        img.color = Danger;
+        img.raycastTarget = false;
+        leadMarker.sizeDelta = new Vector2(34f, 34f);
+
+        // missile lock bracket: a big reticle that tightens around the target, red when locked
+        var lk = new GameObject("Lock Marker", typeof(RectTransform)).AddComponent<Image>();
+        lockMarker = lk.rectTransform;
+        lockMarker.SetParent(crosshairFar.parent, false);
+        lk.sprite = crosshairFar.GetComponent<Image>().sprite;
+        lk.material = crosshairFar.GetComponent<Image>().material;
+        lk.raycastTarget = false;
+
+        // minimalist reticle: hide the old ring sprite, draw 4 short ticks around a gap + a small dot
+        crosshairFar.GetComponent<Image>().enabled = false;
+        for (int i = 0; i < 5; i++)
+        {
+            var t = new GameObject(i < 4 ? "Tick" : "Dot", typeof(RectTransform)).AddComponent<Image>();
+            t.rectTransform.SetParent(crosshairFar, false);
+            t.raycastTarget = false;
+            t.material = crosshairFar.GetComponent<Image>().material;
+            if (i < 4)
+            {
+                Vector2 d = new[] { Vector2.up, Vector2.right, Vector2.down, Vector2.left }[i];
+                t.rectTransform.sizeDelta = d.x != 0f ? new Vector2(12f, 2f) : new Vector2(2f, 12f);
+                t.rectTransform.anchoredPosition = d * 15f;
+            }
+            else t.rectTransform.sizeDelta = new Vector2(3f, 3f);
+            reticleTicks[i] = t;
+        }
+
+        // kill marker: four red diagonal strokes that pop out around the reticle
+        killMarker = new GameObject("Kill Marker", typeof(RectTransform)).GetComponent<RectTransform>();
+        killMarker.SetParent(crosshairFar.parent, false);
+        for (int i = 0; i < 4; i++)
+        {
+            var t = new GameObject("Kill Tick", typeof(RectTransform)).AddComponent<Image>();
+            t.rectTransform.SetParent(killMarker, false);
+            t.rectTransform.sizeDelta = new Vector2(16f, 3f);
+            t.rectTransform.localRotation = Quaternion.Euler(0f, 0f, 45f + 90f * i);
+            t.color = Danger;
+            t.material = crosshairFar.GetComponent<Image>().material;
+            t.raycastTarget = false;
+            killTicks[i] = t.rectTransform;
+        }
+        killMarker.gameObject.SetActive(false);
+
+        // laser heat bar under the reticle
+        heatBg = new GameObject("Heat Bar", typeof(RectTransform)).AddComponent<Image>();
+        heatBg.rectTransform.SetParent(crosshairFar.parent, false);
+        heatBg.rectTransform.sizeDelta = new Vector2(90f, 4f);
+        heatBg.color = new Color(1f, 1f, 1f, 0.15f);
+        heatBg.raycastTarget = false;
+        heatFillImg = new GameObject("Fill", typeof(RectTransform)).AddComponent<Image>();
+        heatFill = heatFillImg.rectTransform;
+        heatFill.SetParent(heatBg.rectTransform, false);
+        heatFill.anchorMin = Vector2.zero;
+        heatFill.anchorMax = new Vector2(0f, 1f);
+        heatFill.offsetMin = heatFill.offsetMax = Vector2.zero;
+        heatFillImg.raycastTarget = false;
+    }
+
+    void UpdateGateMarker()
+    {
+        if (bMarker == null) return;
+        bool show = State == GameStateKind.Playing || State == GameStateKind.Countdown;
+        bMarker.gameObject.SetActive(show);
+        if (!show) return;
+
+        float dist = (gatePos - player.transform.position).magnitude;
+        bLabel.text = $"B  {dist:0} m";
+        Vector3 sp = cam.WorldToScreenPoint(gatePos);
+        bool behind = sp.z < 0f;
+        if (behind) sp = new Vector3(Screen.width - sp.x, Screen.height - sp.y, 0f);
+        const float margin = 70f;
+        bool off = behind || sp.x < margin || sp.x > Screen.width - margin || sp.y < margin || sp.y > Screen.height - margin;
+        Vector2 centre = new Vector2(Screen.width, Screen.height) * 0.5f;
+        Vector2 dir = (Vector2)sp - centre;
+        if (off)
+        {
+            // pin to the screen edge, pointing towards B
+            if (dir.sqrMagnitude < 1f) dir = Vector2.down;
+            float k = Mathf.Min((centre.x - margin) / Mathf.Max(1e-3f, Mathf.Abs(dir.x)), (centre.y - margin) / Mathf.Max(1e-3f, Mathf.Abs(dir.y)));
+            sp = centre + dir * k;
+        }
+        bArrow.gameObject.SetActive(off);
+        if (off)
+        {
+            bArrow.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg);
+            bArrow.anchoredPosition = dir.normalized * 40f;
+        }
+        if (RectTransformUtility.ScreenPointToLocalPointInRectangle(canvasRect, sp, cam, out Vector2 local))
+            bMarker.anchoredPosition = local;
     }
 
     // ------------------------------------------------------------------ events
@@ -195,8 +435,9 @@ public class GameManager : MonoBehaviour
             if (player.shields < PlayerShip.MaxShields) player.shields++;
             else bonusPoints += 100;
             if (player.torpedoes < PlayerShip.MaxTorpedoes) player.torpedoes++;
+            player.missiles = Mathf.Min(PlayerShip.MaxMissiles, player.missiles + 2);
             Effects.PickupFlash(where, new Color(0.4f, 1f, 0.5f));
-            Flash("+1 SHIELD  ·  +1 TORPEDO");
+            Flash("+1 SHIELD  ·  +1 TORPEDO  ·  +2 MISSILES");
         }
         else
         {
@@ -216,6 +457,13 @@ public class GameManager : MonoBehaviour
     }
 
     public void CameraShake(float s) => chaseCamera.Shake(s);
+
+    // confirmed enemy kill: red X around the reticle + a short confirm sound
+    public void EnemyKilled()
+    {
+        killTime = Time.time;
+        if (SoundManager.I) SoundManager.Play(SoundManager.I.click, 0.9f, 0.75f);
+    }
 
     Coroutine flashRoutine;
     void Flash(string t)
@@ -238,7 +486,10 @@ public class GameManager : MonoBehaviour
         int bonus = 500 + 250 * player.shields + 100 * player.torpedoes;
         bonusPoints += bonus;
         GameState.score = Score;
-        GameState.newRecord = Levels.SaveBest(GameState.level, GameState.score);
+        GameState.time = raceTime;
+        float prevBest = Levels.BestTime(GameState.level);
+        GameState.newRecord = Levels.SaveBestTime(GameState.level, raceTime);
+        Levels.SaveBest(GameState.level, GameState.score);
         Levels.Unlocked = GameState.level + 2;
         bool last = GameState.level >= Levels.All.Length - 1;
         GameState.victory = last;
@@ -246,8 +497,8 @@ public class GameManager : MonoBehaviour
 
         completeTitle.text = last ? "THE BELT IS CONQUERED!" : "LEVEL COMPLETE";
         completeStats.text =
-            $"Score  <b>{GameState.score}</b>{(GameState.newRecord ? "   <color=#FFFFFF>NEW RECORD!</color>" : "")}\n" +
-            $"Targets destroyed  <b>{GameState.kills}</b>\n" +
+            $"Time  <b>{Levels.FormatTime(raceTime)}</b>{(GameState.newRecord ? "   <color=#FFFFFF>NEW RECORD!</color>" : (prevBest > 0f ? $"   best {Levels.FormatTime(prevBest)}" : ""))}\n" +
+            $"Score  <b>{GameState.score}</b>   ·   targets destroyed  <b>{GameState.kills}</b>\n" +
             $"Shields left  <b>{player.shields}</b>   ·   torpedoes left  <b>{player.torpedoes}</b>   (bonus +{bonus})\n" +
             (last ? "All levels completed." : $"Unlocked:  <b>{Levels.All[GameState.level + 1].name}</b>");
         nextButtonText.text = last ? "FINISH" : "NEXT LEVEL";
@@ -273,9 +524,12 @@ public class GameManager : MonoBehaviour
             if (flash) flash.color = new Color(0.85f, 0.92f, 1f, Mathf.Clamp01((t - 1.9f) / 0.5f));
             yield return null;
         }
-        if (streaks) streaks.Stop();
-        player.speed = start;
-        chaseCamera.extraFov = 0f;
+        // behind the white flash: the ship is gone, the camera stops, only the plain space background stays
+        if (streaks) Destroy(streaks.gameObject);
+        player.speed = 0f;
+        player.gameObject.SetActive(false);
+        chaseCamera.Freeze();
+        HideHud();
         LockCursor(false);
         ShowPanel(completePanel, true);
         float f = 1f;
@@ -285,6 +539,20 @@ public class GameManager : MonoBehaviour
             if (flash) flash.color = new Color(0.85f, 0.92f, 1f, Mathf.Max(0f, f));
             yield return null;
         }
+    }
+
+    // hides every HUD element except the white flash and the level-complete panel
+    void HideHud()
+    {
+        hudHidden = true;
+        var root = completePanel.transform.parent;
+        for (int i = 0; i < root.childCount; i++)
+        {
+            var c = root.GetChild(i);
+            if (c == completePanel.transform || (flash && c == flash.transform)) continue;
+            c.gameObject.SetActive(false);
+        }
+        foreach (var dust in chaseCamera.GetComponentsInChildren<ParticleSystem>()) dust.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
     }
 
     IEnumerator ShowAfter(CanvasGroup p, float s)
@@ -304,7 +572,8 @@ public class GameManager : MonoBehaviour
         player.Explode();
         player.speed *= 0.15f;
         GameState.score = Score;
-        GameState.newRecord = Levels.SaveBest(GameState.level, GameState.score);
+        GameState.time = 0f;
+        GameState.newRecord = false;
         messageText.text = "SHIP DESTROYED";
         StartCoroutine(ToGameOver());
     }
@@ -374,14 +643,14 @@ public class GameManager : MonoBehaviour
     {
         float dt = Time.unscaledDeltaTime;
         int s = Score;
-        shownScore = (int)Mathf.MoveTowards(shownScore, s, Mathf.Abs(s - shownScore) * dt * 8f + 1);
-        scoreText.text = shownScore.ToString("N0").Replace(',', ' ');
+        scoreText.text = Levels.FormatTime(raceTime);   // the big number top-right is the race clock
         scorePunch = Mathf.MoveTowards(scorePunch, 1f, dt * 2f);
         scoreText.rectTransform.localScale = Vector3.one * scorePunch;
 
-        float progress = Mathf.Clamp01(player.Z / level.length);
+        float dist = (gatePos - player.transform.position).magnitude;
+        float progress = Mathf.Clamp01(1f - dist / startDist);
         progressFill.anchorMax = new Vector2(progress, 1f);
-        distanceText.text = $"{Mathf.Min(player.Z, level.length):0} / {level.length:0} m";
+        distanceText.text = $"TO B  {dist:0} m   ·   {player.speed:0} m/s   ·   BOOST {player.BoostEnergy * 100f:0}%   ·   MISSILES {player.missiles}{(player.Overheated ? "   ·   <color=#FF6650>LASERS OVERHEATED</color>" : "")}";
 
         for (int i = 0; i < shieldIcons.Length; i++)
         {
@@ -407,38 +676,121 @@ public class GameManager : MonoBehaviour
             player.cockpit.UpdateInstruments(player.speed, player.shields, PlayerShip.MaxShields, progress, s, targetInLine, player.Roll);
     }
 
+    // Battlefront-style reticle:
+    //  - centre reticle = where the nose (and the lasers) point
+    //  - the dot = current virtual stick deflection
+    //    (push the dot towards where you want to go; the further, the harder the turn)
+    //  - red lead marker in front of an enemy = where to shoot; the reticle turns red when you're on it
     void UpdateCrosshair()
     {
         bool visible = State == GameStateKind.Playing || State == GameStateKind.Countdown;
         crosshairFar.gameObject.SetActive(visible);
-        crosshairNear.gameObject.SetActive(false);   // replaced by the nose dot + line
+        crosshairNear.gameObject.SetActive(false);   // its 4 chevrons cluttered the view - the dot + line show the stick
         aimMarker.gameObject.SetActive(visible);
         aimLine.gameObject.SetActive(visible);
-        if (!visible) return;
+        if (!visible)
+        {
+            if (leadMarker) leadMarker.gameObject.SetActive(false);
+            if (lockMarker) lockMarker.gameObject.SetActive(false);
+            if (heatBg) heatBg.gameObject.SetActive(false);
+            return;
+        }
 
         Vector3 start = player.transform.position;
         Vector3 dir = player.AimDirection;
-        targetInLine = field.TargetInLine(start, dir, 220f);
-        // big reticle = where the mouse is aiming (the ship turns towards it, like War Thunder's mouse aim)
-        Place(crosshairFar, start + player.AimRotation * Vector3.forward * player.aimDistance);
-        // white dot = where the ship's nose points right now; it chases the crosshair as the ship turns
-        Place(aimMarker, start + player.pivot.forward * player.aimDistance);
-        // thin line connecting the nose dot with the crosshair
-        Vector2 a0 = aimMarker.anchoredPosition, a1 = crosshairFar.anchoredPosition;
-        Vector2 d = a1 - a0;
-        float len = d.magnitude;
-        aimLine.anchoredPosition = (a0 + a1) * 0.5f;
-        aimLine.sizeDelta = new Vector2(Mathf.Max(0f, len - 70f), 1.5f);   // stop short of the reticle ring
-        aimLine.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg);
-        var lg = aimLine.GetComponent<Graphic>();
-        lg.color = new Color(1f, 1f, 1f, Mathf.Clamp01((len - 70f) / 60f) * 0.55f);
+        Place(crosshairFar, start + player.pivot.forward * player.aimDistance);
+        Vector2 centre = crosshairFar.anchoredPosition;
 
-        Color k = targetInLine ? Danger : Pale;
-        var a = crosshairFar.GetComponent<Graphic>();
-        a.color = Color.Lerp(a.color, k, 0.35f);
-        float sc = targetInLine ? 0.85f + 0.08f * Mathf.Sin(Time.time * 18f) : 1f;
-        crosshairFar.localScale = Vector3.Lerp(crosshairFar.localScale, Vector3.one * sc, 0.3f);
-        crosshairFar.Rotate(0f, 0f, (targetInLine ? 120f : 15f) * Time.deltaTime);
+        // stick dot
+        Vector2 dot = centre + player.Stick * StickRadius;
+        aimMarker.anchoredPosition = dot;
+        Vector2 d = dot - centre;
+        float len = d.magnitude;
+        aimLine.anchoredPosition = (centre + dot) * 0.5f;
+        aimLine.sizeDelta = new Vector2(Mathf.Max(0f, len - 30f), 1.5f);
+        aimLine.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg);
+        aimLine.GetComponent<Graphic>().color = new Color(1f, 1f, 1f, Mathf.Clamp01((len - 30f) / 40f) * 0.4f);
+
+        // lead marker of the enemy closest to the line of sight
+        bool lead = field.FindLead(start, player.pivot.forward, player.Velocity, player.laserSpeed, 35f, out Vector3 leadPos);
+        bool onLead = lead && Vector3.Angle(player.pivot.forward, leadPos - start) < player.assistAngle;
+        if (leadMarker)
+        {
+            leadMarker.gameObject.SetActive(lead);
+            if (lead)
+            {
+                Place(leadMarker, leadPos);
+                float pulse = onLead ? 1.15f + 0.1f * Mathf.Sin(Time.time * 20f) : 1f;
+                leadMarker.localScale = Vector3.one * pulse;
+                leadMarker.Rotate(0f, 0f, 90f * Time.deltaTime);
+            }
+        }
+
+        // missile lock bracket
+        if (lockMarker)
+        {
+            var lt = player.LockTarget;
+            lockMarker.gameObject.SetActive(lt != null);
+            if (lt != null)
+            {
+                Place(lockMarker, lt.transform.position);
+                float lockK = player.LockProgress;
+                lockMarker.sizeDelta = Vector2.one * Mathf.Lerp(110f, 52f, lockK);
+                lockMarker.GetComponent<Graphic>().color = player.Locked
+                    ? Color.Lerp(Danger, Color.white, 0.5f + 0.5f * Mathf.Sin(Time.time * 16f))
+                    : new Color(1f, 0.7f, 0.3f, 0.5f + 0.5f * lockK);
+                lockMarker.Rotate(0f, 0f, (player.Locked ? 0f : 140f) * Time.deltaTime);
+                if (player.Locked) lockMarker.localRotation = Quaternion.Euler(0f, 0f, 45f);
+            }
+        }
+
+        // laser heat
+        if (heatBg)
+        {
+            heatBg.rectTransform.anchoredPosition = centre + new Vector2(0f, -58f);
+            heatBg.gameObject.SetActive(player.Heat > 0.01f || player.Overheated);
+            heatFill.anchorMax = new Vector2(player.Heat, 1f);
+            heatFillImg.color = player.Overheated
+                ? Color.Lerp(Danger, Color.white, Mathf.PingPong(Time.time * 6f, 1f))
+                : Color.Lerp(Pale, new Color(1f, 0.55f, 0.2f), Mathf.InverseLerp(0.5f, 1f, player.Heat));
+        }
+
+        targetInLine = onLead || field.TargetInLine(start, dir, 220f);
+        // minimalist reticle: ticks pull in slightly and turn red when a target is in the line of fire
+        Color k = targetInLine ? Danger : new Color(Pale.r, Pale.g, Pale.b, 0.85f);
+        crosshairFar.localRotation = Quaternion.identity;
+        crosshairFar.localScale = Vector3.one;
+        for (int i = 0; i < reticleTicks.Length; i++)
+        {
+            var t = reticleTicks[i];
+            if (t == null) continue;
+            t.color = Color.Lerp(t.color, k, 0.35f);
+            if (i < 4)
+            {
+                Vector2 td = new[] { Vector2.up, Vector2.right, Vector2.down, Vector2.left }[i];
+                t.rectTransform.anchoredPosition = Vector2.Lerp(t.rectTransform.anchoredPosition, td * (targetInLine ? 11f : 15f), 0.3f);
+            }
+        }
+
+        // kill marker animation (0.5 s): pops out from the centre and fades
+        if (killMarker)
+        {
+            float age = Time.time - killTime;
+            bool on = age < 0.5f;
+            killMarker.gameObject.SetActive(on);
+            if (on)
+            {
+                killMarker.anchoredPosition = centre;
+                float e = 1f - Mathf.Pow(1f - age / 0.5f, 3f);
+                for (int i = 0; i < 4; i++)
+                {
+                    float ang = (45f + 90f * i) * Mathf.Deg2Rad;
+                    killTicks[i].anchoredPosition = new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * Mathf.Lerp(14f, 26f, e);
+                    killTicks[i].GetComponent<Image>().color = new Color(Danger.r, Danger.g, Danger.b, 1f - Mathf.Pow(age / 0.5f, 2f));
+                }
+                killMarker.localScale = Vector3.one * (age < 0.06f ? 1.25f : 1f);
+            }
+        }
     }
 
     void Place(RectTransform rt, Vector3 world)

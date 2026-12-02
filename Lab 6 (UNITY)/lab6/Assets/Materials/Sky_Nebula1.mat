@@ -24,15 +24,15 @@ Material:
     serializedVersion: 3
     m_TexEnvs:
     - _MainTex:
-        m_Texture: {fileID: 2800000, guid: 8d90d77349526605ebb864c2ceb08b5b, type: 3}
+        m_Texture: {fileID: 2800000, guid: eaaee27c84a46274e9138fc795ccf6a5, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _Exposure: 1.5
-    - _Rotation: 0
-    - _StarBrightness: 6
-    - _StarDensity: 0.4
+    - _Exposure: 1.1
+    - _Rotation: 200
+    - _StarBrightness: 4
+    - _StarDensity: 0.08
     m_Colors:
     - _Tint: {r: 1, g: 1, b: 1, a: 1}
   m_BuildTextureStacks: []

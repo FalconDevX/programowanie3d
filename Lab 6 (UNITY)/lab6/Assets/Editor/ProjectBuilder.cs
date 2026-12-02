@@ -59,6 +59,7 @@ public static class ProjectBuilder
         PlayerSettings.defaultScreenHeight = 900;
         PlayerSettings.resizableWindow = true;
 
+        RealismSetup.Apply();                // real sky / planet maps, rock detail, camera look
         AssetDatabase.SaveAssets();
         EditorSceneManager.OpenScene(Scenes[0]);
         Debug.Log("[Lab6] Scenes built.");
@@ -708,7 +709,7 @@ public static class ProjectBuilder
 
         // controls hint at the bottom
         Label(Anchor(Element("Bottom", hud, new Vector2(0, 24), new Vector2(1200, 36)), new Vector2(0.5f, 0f)),
-              "Hint", "MOUSE  aim & steer   ·   LMB / SPACE  lasers   ·   RMB / F  torpedo   ·   V  view   ·   ESC  pause", 20,
+              "Hint", "MOUSE  steer   ·   LMB / SPACE  lasers   ·   RMB / F  torpedo   ·   W / S  throttle   ·   SHIFT  boost   ·   A / D  roll   ·   Q  missile   ·   Q  missile   ·   V  view   ·   ESC  pause", 20,
               new Color(TextColor.r, TextColor.g, TextColor.b, 0.45f), new Vector2(600, 18), new Vector2(1200, 36), TextAnchor.MiddleCenter, true);
 
         // crosshairs (placed every frame along the line of fire) + steering marker
@@ -783,13 +784,13 @@ public static class ProjectBuilder
         var p = Panel(c.transform, "Panel Instructions", new Vector2(-400, 0), new Vector2(1020, 900), "HOW TO PLAY");
         string[,] rows =
         {
-            { "Mouse", "<b>Mouse</b> - move the crosshair anywhere on screen; your starfighter turns and flies towards it (like mouse aim in War Thunder)." },
-            { "Crosshair", "<b>LMB / Space</b> - four laser cannons. The crosshair turns red when something is in your line of fire." },
-            { "Torpedo", "<b>RMB / F</b> - proton torpedo: a big blast that clears everything nearby. 5 per level." },
+            { "Mouse", "<b>Mouse</b> - push the dot to turn. <b>W/S</b> throttle, <b>Shift</b> boost, <b>A/D</b> roll. Slow down to turn tighter." },
+            { "Crosshair", "<b>LMB / Space</b> - lasers. Aim at the red lead circle. Lasers overheat - fire in bursts." },
+            { "Torpedo", "<b>Q</b> - homing missile: keep an enemy in the reticle to lock on. <b>RMB/F</b> - torpedo (big blast)." },
             { "Asteroid", "<b>Asteroids</b> don't move - dodge them or blast them (big ones take several hits)." },
             { "Enemy", "<b>Enemy fighters</b> (from level 3) fly at their own speed - they close in much faster than rocks." },
             { "Shield", "<b>Shields</b> - you have 3, every crash costs one. Green crystals with a ring give +1 shield and +1 torpedo." },
-            { "Star", "<b>Blue crystals</b> are points. Fly through the gate at the end of the route to finish the level." },
+            { "Star", "<b>Blue crystals</b> are points. Race to <b>gate B</b> (orange marker) - beat your best time." },
         };
         for (int i = 0; i < rows.GetLength(0); i++)
         {

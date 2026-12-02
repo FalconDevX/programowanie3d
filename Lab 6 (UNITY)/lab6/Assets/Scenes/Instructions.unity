@@ -277,7 +277,7 @@ MonoBehaviour:
     m_FontStyle: 0
     m_BestFit: 0
     m_MinSize: 10
-    m_MaxSize: 40
+    m_MaxSize: 44
     m_Alignment: 3
     m_AlignByGeometry: 0
     m_RichText: 1
@@ -423,7 +423,7 @@ MonoBehaviour:
     m_HorizontalOverflow: 0
     m_VerticalOverflow: 1
     m_LineSpacing: 0.95
-  m_Text: <b>Blue crystals</b> are points. Fly through the gate at the end of the route to finish the level.
+  m_Text: <b>Blue crystals</b> are points. Race to <b>gate B</b> (orange marker) - beat your best time.
 --- !u!222 &142960093
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -973,7 +973,7 @@ MonoBehaviour:
     m_HorizontalOverflow: 0
     m_VerticalOverflow: 1
     m_LineSpacing: 0.95
-  m_Text: '<b>RMB / F</b> - proton torpedo: a big blast that clears everything nearby. 5 per level.'
+  m_Text: '<b>Q</b> - homing missile: keep an enemy in the reticle to lock on. <b>RMB/F</b> - torpedo (big blast).'
 --- !u!222 &485488039
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -1693,7 +1693,7 @@ MonoBehaviour:
     m_HorizontalOverflow: 0
     m_VerticalOverflow: 1
     m_LineSpacing: 0.95
-  m_Text: <b>LMB / Space</b> - four laser cannons. The crosshair turns red when something is in your line of fire.
+  m_Text: <b>LMB / Space</b> - lasers. Aim at the red lead circle. Lasers overheat - fire in bursts.
 --- !u!222 &836410897
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -1788,7 +1788,7 @@ MonoBehaviour:
     m_HorizontalOverflow: 0
     m_VerticalOverflow: 1
     m_LineSpacing: 0.95
-  m_Text: <b>Mouse</b> - move the crosshair anywhere on screen; your starfighter turns and flies towards it (like mouse aim in War Thunder).
+  m_Text: <b>Mouse</b> - push the dot to turn. <b>W/S</b> throttle, <b>Shift</b> boost, <b>A/D</b> roll. Slow down to turn tighter.
 --- !u!222 &844063994
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -3909,7 +3909,7 @@ MeshRenderer:
   m_RenderingLayerMask: 1
   m_RendererPriority: 0
   m_Materials:
-  - {fileID: -5255549306233620757, guid: 92841f1623c265be1b4454d9610a8421, type: 3}
+  - {fileID: 2100000, guid: f82e8668d99abfb47b04d36a6d7299f5, type: 2}
   m_StaticBatchInfo:
     firstSubMesh: 0
     subMeshCount: 0
@@ -4113,7 +4113,7 @@ MeshRenderer:
   m_RenderingLayerMask: 1
   m_RendererPriority: 0
   m_Materials:
-  - {fileID: 6232492486918358918, guid: 97a43522fb05c4574ab5e480e465a28d, type: 3}
+  - {fileID: 2100000, guid: 7d3e676b15931414dbb75b1333e5bc88, type: 2}
   m_StaticBatchInfo:
     firstSubMesh: 0
     subMeshCount: 0
@@ -4178,7 +4178,7 @@ MeshRenderer:
   m_RenderingLayerMask: 1
   m_RendererPriority: 0
   m_Materials:
-  - {fileID: -198948316819272851, guid: 97a43522fb05c4574ab5e480e465a28d, type: 3}
+  - {fileID: 2100000, guid: de6f21e87acd5834ba90bb88c0260d2e, type: 2}
   m_StaticBatchInfo:
     firstSubMesh: 0
     subMeshCount: 0
@@ -4368,7 +4368,7 @@ MeshRenderer:
   m_RenderingLayerMask: 1
   m_RendererPriority: 0
   m_Materials:
-  - {fileID: -4675030979320129553, guid: 97a43522fb05c4574ab5e480e465a28d, type: 3}
+  - {fileID: 2100000, guid: 64d33de0c1bef034bb44558766013714, type: 2}
   m_StaticBatchInfo:
     firstSubMesh: 0
     subMeshCount: 0
@@ -4464,7 +4464,7 @@ MeshRenderer:
   m_RenderingLayerMask: 1
   m_RendererPriority: 0
   m_Materials:
-  - {fileID: -198948316819272851, guid: 97a43522fb05c4574ab5e480e465a28d, type: 3}
+  - {fileID: 2100000, guid: de6f21e87acd5834ba90bb88c0260d2e, type: 2}
   m_StaticBatchInfo:
     firstSubMesh: 0
     subMeshCount: 0
@@ -5495,7 +5495,7 @@ MeshRenderer:
   m_RenderingLayerMask: 1
   m_RendererPriority: 0
   m_Materials:
-  - {fileID: 6403880047120788345, guid: 97a43522fb05c4574ab5e480e465a28d, type: 3}
+  - {fileID: 2100000, guid: 80e85cee5c6213d4287a5a85873539c2, type: 2}
   m_StaticBatchInfo:
     firstSubMesh: 0
     subMeshCount: 0
@@ -5712,7 +5712,7 @@ MeshRenderer:
   m_RenderingLayerMask: 1
   m_RendererPriority: 0
   m_Materials:
-  - {fileID: -4675030979320129553, guid: 97a43522fb05c4574ab5e480e465a28d, type: 3}
+  - {fileID: 2100000, guid: 64d33de0c1bef034bb44558766013714, type: 2}
   m_StaticBatchInfo:
     firstSubMesh: 0
     subMeshCount: 0

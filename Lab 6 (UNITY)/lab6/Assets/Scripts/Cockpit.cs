@@ -45,6 +45,29 @@ public class Cockpit : MonoBehaviour
         displayBase = new Color[displayGraphics.Length];
         for (int i = 0; i < displayGraphics.Length; i++) displayBase[i] = displayGraphics[i] ? displayGraphics[i].color : Color.white;
         if (shakeRoot) shakeRest = shakeRoot.localPosition;
+        RemoveRedLamps();
+    }
+
+    // The red lamps (their glow sprites and the model's own red lamp meshes) were distracting - switch them off
+    void RemoveRedLamps()
+    {
+        for (int i = 0; i < lampGlows.Length; i++)
+        {
+            var c = lampBase[i];
+            if (lampGlows[i] && c.r > 0.3f && c.r > (c.g + c.b) * 2f)
+            {
+                lampGlows[i].gameObject.SetActive(false);
+                lampGlows[i] = null;
+            }
+        }
+        if (targetLamp) { targetLamp.gameObject.SetActive(false); targetLamp = null; }
+        foreach (var r in GetComponentsInChildren<Renderer>(true))
+            foreach (var m in r.sharedMaterials)
+                if (m != null && (m.name.ToLower().Contains("redlight") || m.name.Contains("DimRedLamp")))
+                {
+                    r.enabled = false;
+                    break;
+                }
     }
 
     public void UpdateInstruments(float speed, int shields, int maxShields, float progress, int score, bool targetInLine, float roll)

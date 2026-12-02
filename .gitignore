@@ -28,3 +28,8 @@ crashlytics-build.properties
 lab6_przebuduj.flag
 **/.vscode/
 lab6_rebuild.flag
+
+# Lab 6 editor helpers (local-only outputs/triggers)
+**/MenuShots/
+lab6_menushot.flag
+lab6_play.flag

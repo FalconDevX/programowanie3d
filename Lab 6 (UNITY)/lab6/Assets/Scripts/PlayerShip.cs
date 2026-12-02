@@ -2,9 +2,14 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
-// Player's starfighter with "mouse aim" control like in War Thunder: the mouse rotates a free aiming direction
-// (the camera follows it, so the crosshair never gets stuck at the screen edge) and the ship turns towards it and
-// flies wherever it points, always moving at full speed. LMB / Space - lasers, RMB / F - proton torpedo.
+// Player's starfighter, arcade space-sim handling in the spirit of Battlefront-style starfighters:
+// - the mouse pushes a virtual stick (the dot around the reticle): small moves = fine corrections,
+//   a big push = a hard turn; the stick slowly re-centres by itself
+// - W full throttle, S brake, Shift afterburner (limited, recharges); A / D roll
+// - Q homing missile: keep an enemy near the reticle to lock on, then fire; lasers overheat if held too long
+// - agility is best at low / mid speed and worst on the afterburner - brake to make tight turns
+// - the velocity follows the nose with some grip, so hard turns drift a little (more on the afterburner)
+// LMB / Space - lasers (slight assist towards the lead marker), RMB / F - proton torpedo.
 public class PlayerShip : MonoBehaviour
 {
     [Header("Model parts")]
@@ -18,11 +23,16 @@ public class PlayerShip : MonoBehaviour
 
     [Header("Flight")]
     public float speed = 30f;
-    public float turnRate = 3.4f;          // how quickly the ship turns towards the aim direction
-    public float maxYaw = 75f;             // the aim can't turn further than this from the route (+Z)
-    public float maxPitch = 65f;
+    [HideInInspector] public float baseSpeed = 30f;   // cruise speed of the level
+    public float throttleFactor = 1.4f;    // W
+    public float boostFactor = 2.1f;       // Shift (afterburner)
+    public float brakeFactor = 0.45f;      // S
+    public float pitchRate = 95f;          // deg/s at full stick deflection (cruise speed)
+    public float yawRate = 80f;
+    public float rollRate = 210f;
+    public float stickRecentre = 1.3f;     // how fast the virtual stick drifts back to the centre
     public float aimDistance = 80f;        // distance of the aiming point shown by the crosshair
-    public Vector2 bounds = new Vector2(16f, 9.5f);   // edge of the asteroid field - the ship cannot leave it
+    public float assistAngle = 3f;         // lasers bend towards the lead marker when it is this close (degrees)
 
     [Header("Weapons")]
     public float fireInterval = 0.11f;
@@ -35,21 +45,41 @@ public class PlayerShip : MonoBehaviour
     [HideInInspector] public bool controlsEnabled;
     [HideInInspector] public int shields = 3;
     [HideInInspector] public int torpedoes = 5;
+    [HideInInspector] public int missiles = 6;
     public const int MaxShields = 3;
     public const int MaxTorpedoes = 5;
+    public const int MaxMissiles = 6;
+
+    [Header("Missiles / heat")]
+    public float lockTime = 0.9f;          // seconds an enemy must stay near the reticle to lock
+    public float lockAngle = 14f;
+    public float heatPerVolley = 0.045f;   // ~22 volleys (~2.5 s of fire) to overheat
+    public float coolRate = 0.4f;          // per second when not firing
+    public EnemyFighter LockTarget { get; private set; }
+    public float LockProgress { get; private set; }
+    public bool Locked => LockTarget != null && LockProgress >= 1f;
+    public float Heat { get; private set; }
+    public bool Overheated { get; private set; }
+    float missileCooldown;
 
     public float Z => transform.position.z;
     public Vector3 AimDirection { get; private set; } = Vector3.forward;
     public float Roll { get; private set; }
-    public Quaternion AimRotation => Quaternion.Euler(aimPitch, aimYaw, 0f);   // where the mouse is aiming
+    public Quaternion AimRotation => heading;                 // the camera follows the ship's orientation
     public Quaternion Heading => heading;
-    public bool AtBoundary { get; private set; }                                     // where the ship is flying
-    public Vector3 Velocity => heading * Vector3.forward * speed;
+    public bool AtBoundary { get; private set; }
+    public Vector3 Velocity => velocity;
+    public Vector2 Stick => stick;                             // virtual stick deflection, |stick| <= 1
+    public float BoostEnergy => boostEnergy;
+    public bool Boosting { get; private set; }
     public FieldSpawner field;
 
-    float aimYaw, aimPitch, yawRate;
+    Vector2 stick;
+    Vector3 angVel;           // pitch, yaw, roll in deg/s (smoothed - rotation has a bit of inertia)
+    Vector3 velocity;
+    float bank, boostEnergy = 1f;
+    Vector3 knock;   // push-back after bouncing off a big asteroid
     Quaternion heading = Quaternion.identity;
-    Vector2 vel;
     float fireCooldown, torpedoCooldown;
     int cannonIndex;
     float invulnerableUntil;
@@ -60,7 +90,17 @@ public class PlayerShip : MonoBehaviour
     readonly List<Shot> shots = new List<Shot>();
     readonly Stack<Transform> laserPool = new Stack<Transform>();
 
-    void Awake() => engine = GetComponent<AudioSource>();
+    AudioLowPassFilter engineFilter;
+
+    void Awake()
+    {
+        engine = GetComponent<AudioSource>();
+        if (engine != null)
+        {
+            engineFilter = gameObject.AddComponent<AudioLowPassFilter>();
+            engineFilter.cutoffFrequency = 22000f;
+        }
+    }
 
     void Start()
     {
@@ -72,6 +112,8 @@ public class PlayerShip : MonoBehaviour
         if (destroyed) return;
         visual.SetActive(!fromCockpit);
         if (cockpit != null) cockpit.gameObject.SetActive(fromCockpit);
+        // in the cockpit the engine is a deep rumble through the hull
+        if (engineFilter != null) engineFilter.cutoffFrequency = fromCockpit ? 700f : 22000f;
     }
 
     void Update()
@@ -82,45 +124,76 @@ public class PlayerShip : MonoBehaviour
         if (engine != null)
         {
             engine.volume = destroyed ? 0f : 0.35f * Settings.SfxVolume;
-            engine.pitch = 0.8f + speed / 100f + Mathf.Abs(vel.x) * 0.002f;
+            engine.pitch = 0.8f + speed / 100f + Mathf.Abs(angVel.y) * 0.002f + (Boosting ? 0.15f : 0f);
         }
-        if (destroyed) { UpdateShots(dt); return; }
-
-        // ---- mouse aim: mouse movement rotates the aim direction (no screen edges - the camera follows it)
-        if (controlsEnabled && Mouse.current != null)
+        if (destroyed)
         {
-            Vector2 d = Mouse.current.delta.ReadValue() * (0.06f * Settings.MouseSensitivity);
+            // the wreck keeps drifting and slowly loses speed
+            transform.position += velocity * dt;
+            velocity *= Mathf.Exp(-0.6f * dt);
+            UpdateShots(dt);
+            return;
+        }
+
+        var mouse = Mouse.current;
+        var kb = Keyboard.current;
+
+        // ---- virtual stick: mouse movement pushes it, it slowly re-centres
+        if (controlsEnabled && mouse != null)
+        {
+            Vector2 d = mouse.delta.ReadValue() * (0.0032f * Settings.MouseSensitivity);
             if (Settings.InvertY) d.y = -d.y;
-            aimYaw = Mathf.Clamp(aimYaw + d.x, -maxYaw, maxYaw);
-            aimPitch = Mathf.Clamp(aimPitch - d.y, -maxPitch, maxPitch);
+            stick += d;
+            if (stick.sqrMagnitude > 1f) stick.Normalize();
         }
+        stick = Vector2.Lerp(stick, Vector2.zero, 1f - Mathf.Exp(-stickRecentre * dt));
+        // small deadzone + response curve: precise near the centre, full rate at the edge
+        float mag = stick.magnitude;
+        Vector2 s = mag < 0.04f ? Vector2.zero : stick / mag * Mathf.Pow((mag - 0.04f) / 0.96f, 1.5f);
 
-        // ---- the ship turns towards the aim and flies where its nose points
-        float oldYaw = heading.eulerAngles.y;
-        heading = Quaternion.Slerp(heading, AimRotation, 1f - Mathf.Exp(-turnRate * dt));
-        // move, but stay inside the asteroid field: at the edge the sideways motion turns into forward motion
-        Vector3 step = heading * Vector3.forward * (speed * dt);
-        Vector3 p0 = transform.position;
-        Vector3 p1 = p0 + step;
-        float cx = Mathf.Clamp(p1.x, -bounds.x, bounds.x);
-        float cy = Mathf.Clamp(p1.y, -bounds.y, bounds.y);
-        AtBoundary = cx != p1.x || cy != p1.y;
-        if (AtBoundary)
+        float roll = 0f;
+        bool w = false, brake = false, shift = false;
+        if (controlsEnabled && kb != null)
         {
-            float lateral = new Vector2(cx - p0.x, cy - p0.y).magnitude;
-            float total = speed * dt;
-            p1 = new Vector3(cx, cy, p0.z + Mathf.Sqrt(Mathf.Max(0f, total * total - lateral * lateral)));
+            roll = (kb.aKey.isPressed ? 1f : 0f) - (kb.dKey.isPressed ? 1f : 0f);
+            w = kb.wKey.isPressed;
+            brake = kb.sKey.isPressed;
+            shift = kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed;
         }
-        transform.position = p1;
-        yawRate = Mathf.Lerp(yawRate, Mathf.DeltaAngle(oldYaw, heading.eulerAngles.y) / dt, 1f - Mathf.Exp(-8f * dt));
 
-        // banking follows the turn rate
-        Roll = Mathf.Clamp(-yawRate * 1.1f, -70f, 70f);
-        pivot.localRotation = heading * Quaternion.Euler(0f, 0f, Roll);
-        vel = new Vector2(yawRate, 0f);
+        // ---- throttle and afterburner
+        if (controlsEnabled)
+        {
+            Boosting = shift && boostEnergy > 0.02f;
+            boostEnergy = Boosting ? Mathf.Max(0f, boostEnergy - dt / 3.5f) : Mathf.Min(1f, boostEnergy + dt / 7f);
+            float target = baseSpeed * (Boosting ? boostFactor : w ? throttleFactor : brake ? brakeFactor : 1f);
+            float accel = target > speed ? (Boosting ? 3.2f : 1.8f) : 2.6f;
+            speed = Mathf.MoveTowards(speed, target, baseSpeed * accel * dt);
+        }
+        else Boosting = false;
+
+        // ---- rotation: agility peaks at low / mid speed, the afterburner makes the ship sluggish
+        float k = speed / Mathf.Max(1f, baseSpeed);
+        float agility = Mathf.Clamp(1.45f - 0.5f * k, 0.5f, 1.25f);
+        Vector3 targetAng = new Vector3(-s.y * pitchRate, s.x * yawRate, roll * rollRate) * agility;
+        angVel = Vector3.Lerp(angVel, targetAng, 1f - Mathf.Exp(-7f * dt));
+        heading = heading * Quaternion.Euler(angVel * dt);
+
+        // ---- velocity follows the nose with some grip (drifts in hard turns, more on the afterburner)
+        Vector3 want = heading * Vector3.forward * speed;
+        if (velocity.sqrMagnitude < 0.01f) velocity = want;
+        velocity = Vector3.Lerp(velocity, want, 1f - Mathf.Exp(-(Boosting ? 1.6f : 3.4f) * dt));
+        transform.position += (velocity + knock) * dt;
+        knock = Vector3.Lerp(knock, Vector3.zero, 1f - Mathf.Exp(-3f * dt));
+        AtBoundary = false;
+
+        // visual bank into yaw turns (on top of the real roll)
+        bank = Mathf.Lerp(bank, -s.x * 28f * agility, 1f - Mathf.Exp(-5f * dt));
+        pivot.localRotation = heading * Quaternion.Euler(0f, 0f, bank);
+        Roll = Vector3.SignedAngle(Vector3.ProjectOnPlane(Vector3.up, pivot.forward), pivot.up, pivot.forward);
 
         // world-space firing direction (includes the ship's own velocity)
-        AimDirection = (pivot.forward * laserSpeed + Velocity).normalized;
+        AimDirection = (pivot.forward * laserSpeed + velocity).normalized;
 
         // ---- blinking after a hit
         if (invulnerable && Time.time > invulnerableUntil)
@@ -134,15 +207,40 @@ public class PlayerShip : MonoBehaviour
         // ---- weapons
         fireCooldown -= dt;
         torpedoCooldown -= dt;
-        var mouse = Mouse.current;
-        var kb = Keyboard.current;
         bool fire = controlsEnabled && ((mouse != null && mouse.leftButton.isPressed) || (kb != null && kb.spaceKey.isPressed));
         bool torpedo = controlsEnabled && ((mouse != null && mouse.rightButton.wasPressedThisFrame) || (kb != null && kb.fKey.wasPressedThisFrame));
-        if (fire && fireCooldown <= 0f)
+        // laser heat: rises with every volley, cools when idle; overheating locks the guns until 25 %
+        if (Overheated && Heat <= 0.25f)
+        {
+            Overheated = false;
+            if (SoundManager.I) SoundManager.Play(SoundManager.I.click, 0.6f, 1.4f);
+        }
+        if (fire && fireCooldown <= 0f && !Overheated)
         {
             fireCooldown = fireInterval;
             FireLasers();
+            Heat = Mathf.Min(1f, Heat + heatPerVolley);
+            if (Heat >= 1f)
+            {
+                Overheated = true;
+                if (SoundManager.I) SoundManager.Play(SoundManager.I.hit, 0.45f, 1.6f);
+            }
         }
+        else if (!fire || Overheated)
+            Heat = Mathf.Max(0f, Heat - coolRate * (Overheated ? 0.8f : 1f) * dt);
+
+        // missile lock: the enemy nearest the reticle must stay there for lockTime
+        var cand = controlsEnabled && field != null ? field.FindLockTarget(transform.position, pivot.forward, lockAngle, 650f) : null;
+        if (cand != null && cand == LockTarget)
+        {
+            bool was = Locked;
+            LockProgress = Mathf.Min(1f, LockProgress + dt / lockTime);
+            if (!was && Locked && SoundManager.I) SoundManager.Play(SoundManager.I.hover, 0.8f, 1.7f);
+        }
+        else { LockTarget = cand; LockProgress = 0f; }
+        missileCooldown -= dt;
+        if (controlsEnabled && kb != null && kb.qKey.wasPressedThisFrame && missileCooldown <= 0f && missiles > 0)
+            FireMissile();
         if (torpedo && torpedoCooldown <= 0f && torpedoes > 0)
         {
             torpedoCooldown = torpedoInterval;
@@ -163,11 +261,44 @@ public class PlayerShip : MonoBehaviour
             var t = laserPool.Count > 0 ? laserPool.Pop() : Instantiate(laserPrefab).transform;
             t.gameObject.SetActive(true);
             t.position = cannons[i].position;
-            Vector3 v = pivot.forward * laserSpeed + Velocity;
+            Vector3 v = LaserDirection(cannons[i].position) * laserSpeed + velocity;
             t.rotation = Quaternion.LookRotation(v);
             shots.Add(new Shot { t = t, v = v, life = laserLifetime });
         }
         if (SoundManager.I) SoundManager.Play(SoundManager.I.laser, 0.35f, Random.Range(0.95f, 1.08f));
+    }
+
+    // straight ahead, or slightly bent towards the lead marker when the aim is already close to it
+    Vector3 LaserDirection(Vector3 from)
+    {
+        Vector3 dir = pivot.forward;
+        if (field != null && field.FindLead(transform.position, dir, velocity, laserSpeed, 25f, out Vector3 lead)
+            && Vector3.Angle(dir, lead - transform.position) < assistAngle)
+            dir = (lead - from).normalized;
+        return dir;
+    }
+
+    void FireMissile()
+    {
+        missiles--;
+        missileCooldown = 0.5f;
+        var go = Instantiate(torpedoPrefab);
+        go.transform.localScale *= 0.55f;
+        go.transform.position = transform.position + pivot.forward * 1.5f - pivot.up * 0.6f;
+        // orange exhaust trail
+        var trailGo = new GameObject("Trail");
+        trailGo.transform.SetParent(go.transform, false);
+        var tr = trailGo.AddComponent<TrailRenderer>();
+        tr.time = 0.6f;
+        tr.widthCurve = new AnimationCurve(new Keyframe(0f, 0.35f), new Keyframe(1f, 0f));
+        tr.minVertexDistance = 0.3f;
+        if (Effects.I != null) tr.sharedMaterial = Effects.I.particleMaterial;
+        var g = new Gradient();
+        g.SetKeys(new[] { new GradientColorKey(new Color(1f, 0.85f, 0.6f), 0f), new GradientColorKey(new Color(1f, 0.35f, 0.1f), 1f) },
+                  new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(0f, 1f) });
+        tr.colorGradient = g;
+        go.AddComponent<Missile>().Init(field, pivot.forward * 110f + velocity, Locked ? LockTarget : null);
+        if (SoundManager.I) SoundManager.Play(SoundManager.I.torpedo, 0.6f, 1.35f);
     }
 
     void FireTorpedo()
@@ -218,6 +349,16 @@ public class PlayerShip : MonoBehaviour
         }
     }
 
+    // Bounce off a big asteroid: shoved away from its surface and slowed down
+    public void Bounce(Vector3 centre, float radius)
+    {
+        Vector3 n = (transform.position - centre).normalized;
+        transform.position = centre + n * (radius + 1.6f);
+        knock = n * (speed * 0.9f + 10f);
+        speed *= 0.5f;
+        velocity *= 0.3f;
+    }
+
     // returns true if the hit cost a shield
     public bool TakeHit()
     {
@@ -229,13 +370,21 @@ public class PlayerShip : MonoBehaviour
         return true;
     }
 
+    public bool IsDestroyed => destroyed;
+
     public void Explode()
     {
         destroyed = true;
+        invulnerable = false;
         controlsEnabled = false;
+        Boosting = false;
         visual.SetActive(false);
         if (cockpit != null) cockpit.gameObject.SetActive(false);
+        // hide absolutely everything that belongs to the ship (engine glows, trails, lights)
+        foreach (var r in GetComponentsInChildren<Renderer>(true)) r.enabled = false;
+        foreach (var l in GetComponentsInChildren<Light>(true)) l.enabled = false;
         foreach (var t in trails) if (t) t.emitting = false;
+        if (engine != null) engine.Stop();
     }
 
     // Collision points: fuselage centre and both wing tips (radii in metres)

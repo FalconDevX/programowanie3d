@@ -15,7 +15,7 @@ public class EndScreen : MonoBehaviour
         {
             title.text = "VICTORY";
             title.color = Color.white;
-            subtitle.text = "You made it through the entire asteroid belt.";
+            subtitle.text = "You raced through every asteroid field.";
             restartLabel.text = "PLAY FROM THE START";
         }
         else
@@ -26,8 +26,9 @@ public class EndScreen : MonoBehaviour
             restartLabel.text = "TRY AGAIN";
         }
         stats.text =
-            $"SCORE   <b>{GameState.score}</b>{(GameState.newRecord ? "   <color=#FFFFFF>NEW RECORD!</color>" : "")}\n" +
-            $"LEVEL BEST   <b>{Levels.Best(GameState.level)}</b>\n" +
+            (GameState.time > 0f ? $"TIME   <b>{Levels.FormatTime(GameState.time)}</b>{(GameState.newRecord ? "   <color=#FFFFFF>NEW RECORD!</color>" : "")}\n" : "") +
+            $"BEST TIME   <b>{(Levels.BestTime(GameState.level) > 0f ? Levels.FormatTime(Levels.BestTime(GameState.level)) : "--:--.--")}</b>\n" +
+            $"SCORE   <b>{GameState.score}</b>\n" +
             $"TARGETS DESTROYED   <b>{GameState.kills}</b>";
     }
 }

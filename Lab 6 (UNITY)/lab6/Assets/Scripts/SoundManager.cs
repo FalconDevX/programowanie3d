@@ -9,6 +9,21 @@ public class SoundManager : MonoBehaviour
 
     AudioSource musicSource;
     AudioSource sfxSource;
+    AudioLowPassFilter sfxFilter;
+    float muffleTarget = 22000f;
+
+    // Inside the cockpit the outside world is heard through the hull: effects are low-passed (music is not)
+    public const float MuffledCutoff = 1100f;
+    public static void Muffle(bool on) { if (I) I.muffleTarget = on ? MuffledCutoff : 22000f; }
+
+    void Update()
+    {
+        if (sfxFilter == null) return;
+        // exponential glide in the log domain sounds natural when the view switches
+        float c = Mathf.Exp(Mathf.Lerp(Mathf.Log(sfxFilter.cutoffFrequency), Mathf.Log(muffleTarget), 1f - Mathf.Exp(-10f * Time.unscaledDeltaTime)));
+        sfxFilter.cutoffFrequency = c;
+        sfxFilter.enabled = c < 21000f;
+    }
 
     void Awake()
     {
@@ -24,8 +39,15 @@ public class SoundManager : MonoBehaviour
         musicSource.clip = music;
         musicSource.loop = true;
         musicSource.playOnAwake = false;
-        sfxSource = gameObject.AddComponent<AudioSource>();
+        // effects live on a child object so the cockpit filter does not touch the music
+        var sfx = new GameObject("SFX");
+        sfx.transform.SetParent(transform, false);
+        sfxSource = sfx.AddComponent<AudioSource>();
         sfxSource.playOnAwake = false;
+        sfxFilter = sfx.AddComponent<AudioLowPassFilter>();
+        sfxFilter.cutoffFrequency = 22000f;
+        sfxFilter.lowpassResonanceQ = 1.2f;
+        sfxFilter.enabled = false;
 
         Settings.Changed += Refresh;
         Refresh();

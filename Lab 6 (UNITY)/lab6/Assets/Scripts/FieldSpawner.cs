@@ -1,8 +1,10 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-// Generates the route ahead of the player: static asteroids, enemy fighters flying at their own speed
-// and pickups. Checks collisions with the player and weapon hits.
+// Endless asteroid field for the race from A (start) to B (finish gate). Space is split into cubic cells;
+// every cell's content (rocks of very different sizes, crystals, shields) is generated deterministically
+// from its coordinates, and cells are streamed in and out around the player - so the field is huge,
+// has no edge to fly around, and looks the same when you come back. Also: enemies, collisions, weapon hits.
 public class FieldSpawner : MonoBehaviour
 {
     public GameObject[] asteroidPrefabs;
@@ -10,160 +12,450 @@ public class FieldSpawner : MonoBehaviour
     public GameObject shieldPrefab;
     public GameObject crystalPrefab;
 
-    public const float ViewDistance = 420f;                      // how far ahead we generate
-    static readonly Vector2 Corridor = new Vector2(18f, 11f);    // the asteroid field (the player is kept inside it)
+    const float CellSize = 60f;
+    // the populated region is a sphere pushed ahead of the ship: ~520 m in front, ~180 m behind
+    const float SpawnRadius = 350f;
+    const float LookAhead = 170f;
+    const float DespawnRadius = 400f;   // measured from the same forward-shifted centre
+    const float DetailRadius = 200f;    // small rocks only exist this close to the ship (invisible further away)
+    const float SmallRock = 2.5f;
+    const float StartClear = 40f;       // empty bubble around point A
+    const float GateClear = 32f;        // empty bubble around the finish gate B
+    public const float ViewDistance = SpawnRadius;
 
     LevelDefinition level;
     PlayerShip player;
     GameManager game;
     Transform cam;
+    Vector3 gatePos;
+    int seed;
 
     readonly List<Asteroid> asteroids = new List<Asteroid>();
     readonly List<EnemyFighter> enemies = new List<EnemyFighter>();
     readonly List<Pickup> pickups = new List<Pickup>();
 
-    float nextZ, nextDecorZ, nextShieldZ, nextCrystalZ, enemyTimer;
+    // streamed cells: what lives in them, and which of their objects were destroyed / collected for good
+    readonly Dictionary<Vector3Int, List<GameObject>> cells = new Dictionary<Vector3Int, List<GameObject>>();
+    readonly HashSet<long> removed = new HashSet<long>();
+    readonly Dictionary<GameObject, long> ids = new Dictionary<GameObject, long>();
+    readonly List<Vector3Int> queue = new List<Vector3Int>();
+    readonly HashSet<Vector3Int> detailed = new HashSet<Vector3Int>();
+    Vector3Int lastCell = new Vector3Int(int.MinValue, 0, 0);
+    Vector3 lastForward;
+
+    float enemyTimer;
+
+    // enemy green lasers
+    struct EnemyShot { public Transform t; public Vector3 v; public float life; }
+    readonly List<EnemyShot> enemyShots = new List<EnemyShot>();
+    readonly Stack<Transform> enemyShotPool = new Stack<Transform>();
+    GameObject greenLaser;
+    const float EnemyLaserSpeed = 170f;
+    const int MaxEnemies = 4;
     readonly Vector3[] pts = new Vector3[4];
     readonly float[] radii = new float[4];
 
-    public void Init(LevelDefinition def, PlayerShip p, GameManager g, Transform camera)
+    public void Init(LevelDefinition def, PlayerShip p, GameManager g, Transform camera, Vector3 finish)
     {
         level = def;
         player = p;
         game = g;
         cam = camera;
-        nextZ = 70f;
-        nextDecorZ = -40f;
-        nextShieldZ = Random.Range(350f, 550f);
-        nextCrystalZ = 120f;
-        enemyTimer = 5f;
-        Generate();
+        gatePos = finish;
+        seed = System.Array.IndexOf(Levels.All, def) * 7919 + 17;
+        enemyTimer = 6f;
+        Stream(int.MaxValue);   // the whole visible field is ready before the countdown ends
+        Stream(int.MaxValue);
     }
 
     void Update()
     {
         if (player == null) return;
-        if (game.State == GameManager.GameStateKind.Countdown || game.State == GameManager.GameStateKind.Playing) Generate();
-        Cleanup();
+        bool active = game.State == GameManager.GameStateKind.Countdown || game.State == GameManager.GameStateKind.Playing;
+        if (active) Stream(80);
+        CleanupMoving();
         if (game.State == GameManager.GameStateKind.Playing)
         {
             Collisions();
             SpawnEnemies();
+            EnemyAI();
+        }
+        UpdateEnemyShots();
+    }
+
+    // ------------------------------------------------------------------ streaming
+
+    static Vector3Int CellOf(Vector3 p) =>
+        new Vector3Int(Mathf.FloorToInt(p.x / CellSize), Mathf.FloorToInt(p.y / CellSize), Mathf.FloorToInt(p.z / CellSize));
+
+    static Vector3 CellCentre(Vector3Int c) => ((Vector3)c + Vector3.one * 0.5f) * CellSize;
+
+    void Stream(int budget)
+    {
+        Vector3 fwd = player.Heading * Vector3.forward;
+        Vector3 pp = player.transform.position + fwd * LookAhead;
+        Vector3Int pc = CellOf(pp);
+        // rebuild the queue when we move to another cell or turn noticeably
+        if (pc != lastCell || Vector3.Angle(fwd, lastForward) > 12f)
+        {
+            lastCell = pc;
+            lastForward = fwd;
+            // drop far cells
+            var drop = new List<Vector3Int>();
+            foreach (var kv in cells)
+                if ((CellCentre(kv.Key) - pp).magnitude > DespawnRadius) drop.Add(kv.Key);
+            foreach (var c in drop) Unload(c);
+            // queue missing cells, nearest first
+            queue.Clear();
+            int n = Mathf.CeilToInt(SpawnRadius / CellSize);
+            for (int x = -n; x <= n; x++)
+                for (int y = -n; y <= n; y++)
+                    for (int z = -n; z <= n; z++)
+                    {
+                        var c = new Vector3Int(pc.x + x, pc.y + y, pc.z + z);
+                        if (cells.ContainsKey(c)) continue;
+                        if ((CellCentre(c) - pp).magnitude > SpawnRadius) continue;
+                        queue.Add(c);
+                    }
+            queue.Sort((a, b) => (CellCentre(a) - pp).sqrMagnitude.CompareTo((CellCentre(b) - pp).sqrMagnitude));
+        }
+        int done = 0;
+        while (queue.Count > 0 && done < budget)
+        {
+            var c = queue[0];
+            queue.RemoveAt(0);
+            if (!cells.ContainsKey(c)) { Load(c, Near(c)); done++; }
+        }
+        // add the small rocks to loaded cells the ship is now close to
+        Vector3 ship = player.transform.position;
+        Vector3Int sc = CellOf(ship);
+        int m = Mathf.CeilToInt(DetailRadius / CellSize);
+        for (int x = -m; x <= m && done < budget; x++)
+            for (int y = -m; y <= m && done < budget; y++)
+                for (int z = -m; z <= m && done < budget; z++)
+                {
+                    var c = new Vector3Int(sc.x + x, sc.y + y, sc.z + z);
+                    if (detailed.Contains(c) || !cells.ContainsKey(c) || !Near(c)) continue;
+                    LoadRocks(c, cells[c], smallOnly: true);
+                    detailed.Add(c);
+                    done++;
+                }
+    }
+
+    bool Near(Vector3Int c) => (CellCentre(c) - player.transform.position).magnitude < DetailRadius;
+
+    void Unload(Vector3Int c)
+    {
+        foreach (var go in cells[c])
+        {
+            if (go == null) continue;
+            ids.Remove(go);
+            var a = go.GetComponent<Asteroid>();
+            if (a) asteroids.Remove(a);
+            var pk = go.GetComponent<Pickup>();
+            if (pk) pickups.Remove(pk);
+            Destroy(go);
+        }
+        cells.Remove(c);
+        detailed.Remove(c);
+    }
+
+    static long Id(Vector3Int c, int i) =>
+        ((long)(c.x & 0xFFFF) << 44) | ((long)(c.y & 0xFFFF) << 28) | ((long)(c.z & 0xFFFF) << 12) | (long)(i & 0xFFF);
+
+    bool Blocked(Vector3 p, float r) =>
+        (p - Vector3.zero).magnitude < StartClear + r || (p - gatePos).magnitude < GateClear + r;
+
+    void Load(Vector3Int c, bool near)
+    {
+        var list = new List<GameObject>();
+        cells[c] = list;
+        if (near) detailed.Add(c);
+        LoadRocks(c, list, smallOnly: false, includeSmall: near);
+        LoadPickups(c, list);
+    }
+
+    // Deterministic: the same cell always yields the same rocks. Small rocks can be added later (smallOnly).
+    void LoadRocks(Vector3Int c, List<GameObject> list, bool smallOnly, bool includeSmall = true)
+    {
+        var rng = new System.Random(seed ^ (c.x * 73856093) ^ (c.y * 19349663) ^ (c.z * 83492791));
+        float R() => (float)rng.NextDouble();
+        Vector3 origin = (Vector3)c * CellSize;
+        Vector3 RandomPoint() => origin + new Vector3(R(), R(), R()) * CellSize;
+        int index = 0;
+
+        // a giant now and then - the field's landmarks you have to go around
+        Vector3 giantPos = Vector3.zero;
+        float giantR = 0f;
+        if (R() < 0.05f)
+        {
+            giantR = Mathf.Lerp(14f, 34f, R());
+            giantPos = RandomPoint();
+            if (Blocked(giantPos, giantR)) giantR = 0f;
+            else if (!smallOnly) Place(list, c, index, giantPos, giantR);
+        }
+        index++;
+
+        // rocks of every size
+        int count = Mathf.RoundToInt(level.density * 0.55f * Mathf.Lerp(0.6f, 1.4f, R()));
+        for (int i = 0; i < count; i++, index++)
+        {
+            float t = R();
+            // fewer tiny pebbles: 40 % small, 45 % medium, 15 % large
+            float r = t < 0.40f ? Mathf.Lerp(level.minRadius, level.maxRadius, R() * R())
+                    : t < 0.85f ? Mathf.Lerp(level.maxRadius, level.maxRadius * 2.4f, R())
+                    : Mathf.Lerp(6f, 12f, R());
+            Vector3 p = RandomPoint();
+            if (Blocked(p, r)) continue;
+            if (giantR > 0f && (p - giantPos).magnitude < giantR + r + 1f) continue;
+            bool small = r < SmallRock;
+            if (smallOnly ? !small : (small && !includeSmall)) continue;
+            Place(list, c, index, p, r);
         }
     }
 
-    // ------------------------------------------------------------------ generation
-
-    void Generate()
+    void LoadPickups(Vector3Int c, List<GameObject> list)
     {
-        float z0 = player.Z;
-        float end = level.length - 50f;
+        var rng = new System.Random(~(seed ^ (c.x * 73856093) ^ (c.y * 19349663) ^ (c.z * 83492791)));
+        float R() => (float)rng.NextDouble();
+        Vector3 origin = (Vector3)c * CellSize;
+        Vector3 RandomPoint() => origin + new Vector3(R(), R(), R()) * CellSize;
+        int index;
 
-        while (nextZ < z0 + ViewDistance && nextZ < end)
+        // a short chain of crystals to fly through
+        index = 1000;
+        if (R() < 0.07f)
         {
-            float r = RandomRadius(level.minRadius, level.maxRadius);
-            Vector2 xy;
-            // some rocks deliberately near the corridor centre - that's where the player usually flies
-            if (Random.value < 0.3f) xy = new Vector2(Random.Range(-8f, 8f), Random.Range(-5f, 5f));
-            else xy = new Vector2(Random.Range(-Corridor.x, Corridor.x), Random.Range(-Corridor.y, Corridor.y));
-            xy += LineAt(nextZ);
-            SpawnAsteroid(new Vector3(xy.x, xy.y, nextZ), r, false);
-            nextZ += 100f / (level.density * 1.6f) * Random.Range(0.35f, 1.65f);   // x1.6: the field is wider than it used to be
-        }
-
-        // big background rocks outside the corridor - for depth
-        while (nextDecorZ < z0 + ViewDistance + 150f)
-        {
-            float ang = Random.Range(0f, Mathf.PI * 2f);
-            float dist = Random.Range(30f, 95f);
-            Vector2 c = LineAt(nextDecorZ);
-            var pos = new Vector3(c.x + Mathf.Cos(ang) * dist, c.y + Mathf.Sin(ang) * dist * 0.6f, nextDecorZ);
-            SpawnAsteroid(pos, Random.Range(3f, 4f + dist * 0.12f), true);
-            nextDecorZ += Random.Range(6f, 16f);
-        }
-
-        while (nextShieldZ < z0 + ViewDistance && nextShieldZ < end)
-        {
-            Vector2 c = LineAt(nextShieldZ);
-            SpawnPickup(shieldPrefab, new Vector3(c.x + Random.Range(-7f, 7f), c.y + Random.Range(-4f, 4f), nextShieldZ), true);
-            nextShieldZ += Random.Range(500f, 750f);
-        }
-
-        // crystals in short chains (arcs to fly through)
-        while (nextCrystalZ < z0 + ViewDistance && nextCrystalZ < end)
-        {
-            int count = Random.Range(3, 6);
-            Vector2 c = LineAt(nextCrystalZ);
-            Vector2 a = c + new Vector2(Random.Range(-7f, 7f), Random.Range(-4f, 4f));
-            Vector2 b = c + new Vector2(Random.Range(-7f, 7f), Random.Range(-4f, 4f));
-            for (int i = 0; i < count; i++)
+            Vector3 a = RandomPoint(), b = a + Random.onUnitSphere * 30f;
+            for (int i = 0; i < 5; i++, index++)
             {
-                float t = i / (float)(count - 1);
-                Vector2 xy = Vector2.Lerp(a, b, Mathf.SmoothStep(0, 1, t));
-                SpawnPickup(crystalPrefab, new Vector3(xy.x, xy.y, nextCrystalZ + i * 7f), false);
+                Vector3 p = Vector3.Lerp(a, b, i / 4f);
+                if (!Blocked(p, 0f)) PlacePickup(list, c, index, crystalPrefab, p, false);
             }
-            nextCrystalZ += Random.Range(110f, 190f);
         }
+        // rare shield / torpedo refill
+        index = 2000;
+        if (R() < 0.015f) PlacePickup(list, c, index, shieldPrefab, RandomPoint(), true);
     }
 
-    // Centre of the asteroid field at depth z (the field is a fixed straight corridor along +Z)
-    static Vector2 LineAt(float z) => Vector2.zero;
-
-    static float RandomRadius(float a, float b)
+    void Place(List<GameObject> list, Vector3Int c, int index, Vector3 pos, float r)
     {
-        // more small rocks than big ones
-        float t = Random.value;
-        return Mathf.Lerp(a, b, t * t);
-    }
-
-    void SpawnAsteroid(Vector3 pos, float r, bool decor)
-    {
-        // keep rocks out of pickups
-        if (!decor)
-            foreach (var pk in pickups)
-                if (pk && (pk.transform.position - pos).sqrMagnitude < (r + 3f) * (r + 3f)) return;
-        var go = Instantiate(asteroidPrefabs[Random.Range(0, asteroidPrefabs.Length)], pos, Quaternion.identity, transform);
+        long id = Id(c, index);
+        if (removed.Contains(id)) return;
+        var go = Instantiate(asteroidPrefabs[Mathf.Abs(index * 31 + c.x + c.y * 7 + c.z * 13) % asteroidPrefabs.Length], pos, Quaternion.identity, transform);
         var a = go.GetComponent<Asteroid>();
-        a.Init(r, decor);
-        if (!decor) asteroids.Add(a);
+        a.Init(r, false);
+        a.ShowInstantly();   // field rocks appear at full size (no visible "growing")
+        asteroids.Add(a);
+        list.Add(go);
+        ids[go] = id;
     }
 
-    void SpawnPickup(GameObject prefab, Vector3 pos, bool shield)
+    void PlacePickup(List<GameObject> list, Vector3Int c, int index, GameObject prefab, Vector3 pos, bool shield)
     {
+        long id = Id(c, index);
+        if (removed.Contains(id)) return;
         var go = Instantiate(prefab, pos, Quaternion.identity, transform);
         var p = go.GetComponent<Pickup>();
         p.shield = shield;
         pickups.Add(p);
+        list.Add(go);
+        ids[go] = id;
     }
 
+    void Forget(GameObject go)
+    {
+        if (ids.TryGetValue(go, out long id)) { removed.Add(id); ids.Remove(go); }
+    }
+
+    // enemies come at you from ahead, wherever you are heading
     void SpawnEnemies()
     {
         if (level.enemyInterval <= 0f) return;
-        if (player.Z > level.length - 300f) return;
+        if ((gatePos - player.transform.position).magnitude < 250f) return;
         enemyTimer -= Time.deltaTime;
         if (enemyTimer > 0f) return;
-        enemyTimer = level.enemyInterval * Random.Range(0.6f, 1.4f);
+        enemyTimer = level.enemyInterval * 1.9f * Random.Range(0.7f, 1.3f);   // rarer, but they fight back
+        if (enemies.Count >= MaxEnemies) return;
 
-        // enemies have their own speed and course: usually head-on, sometimes crossing diagonally
-        float zStart = player.Z + ViewDistance + 80f;
-        int count = Random.value < 0.3f ? 3 : 1;   // sometimes a flight of three
-        Vector2 line = LineAt(zStart);
-        Vector3 basePos = new Vector3(line.x + Random.Range(-10f, 10f), line.y + Random.Range(-5f, 5f), zStart);
-        Vector3 v = new Vector3(Random.Range(-5f, 5f), Random.Range(-2f, 2f), -level.enemySpeed * Random.Range(0.85f, 1.15f));
-        if (Random.value < 0.25f)
-        {
-            float side = Random.value < 0.5f ? -1f : 1f;
-            basePos.x = line.x - side * 40f;
-            v.x = side * Random.Range(10f, 16f);
-        }
+        int count = Random.value < 0.2f ? 2 : 1;   // sometimes a pair
+        bool chase = Random.value < 0.65f;
+        // arrive from anywhere: ~35 % from ahead, the rest from the sides, above, below or behind
+        Vector3 pp = player.transform.position;
+        Vector3 fwd = player.Heading * Vector3.forward;
+        Vector3 from = Random.value < 0.35f
+            ? Vector3.Slerp(fwd, Random.onUnitSphere, 0.25f).normalized
+            : Random.onUnitSphere;
+        Vector3 basePos = pp + from * Random.Range(260f, 340f);
+        // head roughly towards the player (with an offset so passers cross the view instead of ramming)
+        Vector3 aimAt = pp + player.Velocity * 2f + Random.insideUnitSphere * 40f;
+        Vector3 v = (aimAt - basePos).normalized * level.enemySpeed * Random.Range(0.85f, 1.15f);
+        Quaternion h = Quaternion.LookRotation(v.normalized);
         for (int i = 0; i < count; i++)
         {
-            Vector3 off = i == 0 ? Vector3.zero : new Vector3((i == 1 ? -1f : 1f) * 5f, 0.5f, 6f);
+            Vector3 off = i == 0 ? Vector3.zero : h * new Vector3((i == 1 ? -1f : 1f) * 5f, 0.5f, 6f);
             var go = Instantiate(enemyPrefab, basePos + off, Quaternion.identity, transform);
             var e = go.GetComponent<EnemyFighter>();
-            e.Init(v);
+            e.Init(v, chase);
             enemies.Add(e);
         }
+    }
+
+    // ------------------------------------------------------------------ enemy AI and fire
+
+    void EnemyAI()
+    {
+        float dt = Time.deltaTime;
+        Vector3 pp = player.transform.position;
+        foreach (var e in enemies)
+        {
+            if (e == null) continue;
+            Vector3 to = pp - e.transform.position;
+            float d = to.magnitude;
+            // chase: aim a little ahead of the player, but don't ram - overshoot when very close
+            if (d > 35f) e.Steer(pp + player.Velocity * 0.5f, dt);
+
+            e.fireCooldown -= dt;
+            if (e.fireCooldown > 0f || d > 300f || d < 12f) continue;
+            if (Vector3.Angle(e.velocity, to) > 16f) continue;   // only fires roughly ahead of itself
+            e.fireCooldown = Random.Range(1.4f, 2.8f);
+            StartCoroutine(Burst(e));
+        }
+    }
+
+    System.Collections.IEnumerator Burst(EnemyFighter e)
+    {
+        int shots = Random.Range(2, 4);
+        for (int i = 0; i < shots; i++)
+        {
+            if (e == null || player == null) yield break;
+            FireEnemyLaser(e);
+            yield return new WaitForSeconds(0.12f);
+        }
+    }
+
+    void FireEnemyLaser(EnemyFighter e)
+    {
+        Vector3 from = e.transform.position + e.velocity.normalized * 2f;
+        Vector3 pp = player.transform.position;
+        float d = (pp - from).magnitude;
+        // imperfect aim: under- or over-leads the target and scatters with distance
+        float t = d / EnemyLaserSpeed * Random.Range(0.2f, 1.15f);
+        Vector3 aim = pp + player.Velocity * t + Random.insideUnitSphere * (1.2f + d * 0.025f);
+        Vector3 v = (aim - from).normalized * EnemyLaserSpeed;
+        var tr = enemyShotPool.Count > 0 ? enemyShotPool.Pop() : Instantiate(GreenLaser()).transform;
+        tr.gameObject.SetActive(true);
+        tr.SetPositionAndRotation(from, Quaternion.LookRotation(v));
+        enemyShots.Add(new EnemyShot { t = tr, v = v, life = 2.4f });
+        if (SoundManager.I && d < 180f)
+            SoundManager.Play(SoundManager.I.laser, 0.25f * (1f - d / 180f) + 0.05f, Random.Range(1.25f, 1.4f));
+    }
+
+    // the player's laser prefab recoloured green (core + halo)
+    GameObject GreenLaser()
+    {
+        if (greenLaser != null) return greenLaser;
+        greenLaser = Instantiate(player.laserPrefab);
+        greenLaser.name = "Enemy Laser";
+        greenLaser.SetActive(false);
+        DontDestroyOnLoad(greenLaser);
+        foreach (var r in greenLaser.GetComponentsInChildren<Renderer>(true))
+        {
+            var m = new Material(r.sharedMaterial);
+            if (m.HasProperty("_Color"))
+            {
+                Color c = m.GetColor("_Color");
+                float k = Mathf.Max(c.r, Mathf.Max(c.g, c.b));
+                m.SetColor("_Color", k > 3f ? new Color(0.6f, 8f, 0.7f) : new Color(0.12f, 1.3f, 0.15f));
+            }
+            r.sharedMaterial = m;
+        }
+        return greenLaser;
+    }
+
+    void UpdateEnemyShots()
+    {
+        float dt = Time.deltaTime;
+        bool live = game.State == GameManager.GameStateKind.Playing;
+        int n = player.CollisionPoints(pts, radii);
+        for (int i = enemyShots.Count - 1; i >= 0; i--)
+        {
+            var s = enemyShots[i];
+            Vector3 a = s.t.position, b = a + s.v * dt;
+            s.life -= dt;
+            bool done = s.life <= 0f || !live;
+            if (!done)
+                for (int k = 0; k < n; k++)
+                    if (SegmentSphere(a, b, pts[k], radii[k] + 0.35f, out Vector3 hp))
+                    {
+                        Effects.HitSparks(hp, new Color(0.5f, 1f, 0.5f));
+                        game.PlayerCollided(hp);
+                        done = true;
+                        break;
+                    }
+            if (!done)
+                foreach (var rock in asteroids)
+                    if (rock && SegmentSphere(a, b, rock.transform.position, rock.radius, out Vector3 rp))
+                    {
+                        Effects.HitSparks(rp, new Color(0.5f, 1f, 0.5f));
+                        done = true;
+                        break;
+                    }
+            if (done)
+            {
+                s.t.gameObject.SetActive(false);
+                enemyShotPool.Push(s.t);
+                enemyShots.RemoveAt(i);
+                continue;
+            }
+            s.t.position = b;
+            enemyShots[i] = s;
+        }
+    }
+
+    // ------------------------------------------------------------------ missiles
+
+    // enemy closest to the nose within a cone - the missile lock candidate
+    public EnemyFighter FindLockTarget(Vector3 origin, Vector3 forward, float maxAngle, float range)
+    {
+        EnemyFighter best = null;
+        float bestAng = maxAngle;
+        foreach (var e in enemies)
+        {
+            if (e == null) continue;
+            Vector3 to = e.transform.position - origin;
+            if (to.magnitude > range) continue;
+            float ang = Vector3.Angle(forward, to);
+            if (ang < bestAng) { bestAng = ang; best = e; }
+        }
+        return best;
+    }
+
+    // first thing a missile touches along a-b: fighters are destroyed, small rocks shatter, big rocks just stop it
+    public bool MissileSweep(Vector3 a, Vector3 b, out Vector3 hit)
+    {
+        hit = b;
+        for (int i = enemies.Count - 1; i >= 0; i--)
+        {
+            var e = enemies[i];
+            if (e && SegmentSphere(a, b, e.transform.position, e.radius + 1.2f, out Vector3 p))
+            {
+                hit = p;
+                DestroyEnemy(e, true);
+                return true;
+            }
+        }
+        for (int i = asteroids.Count - 1; i >= 0; i--)
+        {
+            var s = asteroids[i];
+            if (s && SegmentSphere(a, b, s.transform.position, s.radius + 0.3f, out Vector3 p))
+            {
+                hit = p;
+                if (s.radius < 6f) DestroyAsteroid(s, true);
+                return true;
+            }
+        }
+        return false;
     }
 
     // ------------------------------------------------------------------ cleanup
@@ -175,22 +467,22 @@ public class FieldSpawner : MonoBehaviour
         asteroids.Clear();
         enemies.Clear();
         pickups.Clear();
+        cells.Clear();
+        detailed.Clear();
+        foreach (var es in enemyShots) if (es.t) es.t.gameObject.SetActive(false);
+        ids.Clear();
+        queue.Clear();
     }
 
-    void Cleanup()
+    void CleanupMoving()
     {
-        float limit = cam.position.z - 15f;
         Vector3 pp = player.transform.position;
-        for (int i = transform.childCount - 1; i >= 0; i--)
+        for (int i = enemies.Count - 1; i >= 0; i--)
         {
-            var t = transform.GetChild(i);
-            Vector3 q = t.position;
-            // behind the camera, or far to the side after the player turned away
-            if (q.z < limit || Mathf.Abs(q.x - pp.x) > 260f || Mathf.Abs(q.y - pp.y) > 200f) Destroy(t.gameObject);
+            var e = enemies[i];
+            if (e == null) { enemies.RemoveAt(i); continue; }
+            if ((e.transform.position - pp).magnitude > DespawnRadius + 150f) { Destroy(e.gameObject); enemies.RemoveAt(i); }
         }
-        asteroids.RemoveAll(a => a == null || a.transform.position.z < limit);
-        enemies.RemoveAll(e => e == null || e.transform.position.z < limit);
-        pickups.RemoveAll(p => p == null || p.transform.position.z < limit);
     }
 
     // ------------------------------------------------------------------ collisions
@@ -198,21 +490,24 @@ public class FieldSpawner : MonoBehaviour
     void Collisions()
     {
         int n = player.CollisionPoints(pts, radii);
-        float zp = player.Z;
+        Vector3 pp = player.transform.position;
 
         for (int k = asteroids.Count - 1; k >= 0; k--)
         {
             var a = asteroids[k];
             if (a == null) continue;
             Vector3 c = a.transform.position;
-            if (Mathf.Abs(c.z - zp) > a.radius + 3f) continue;
+            float reach = a.radius + 3f;
+            if ((c - pp).sqrMagnitude > reach * reach) continue;
             for (int i = 0; i < n; i++)
             {
                 float r = a.radius + radii[i];
                 if ((c - pts[i]).sqrMagnitude < r * r)
                 {
                     game.PlayerCollided(c);
-                    DestroyAsteroid(a, false);
+                    // small rocks shatter on impact, big ones survive and push the ship away
+                    if (a.radius < 6f) DestroyAsteroid(a, false);
+                    else player.Bounce(c, a.radius);
                     break;
                 }
             }
@@ -222,12 +517,22 @@ public class FieldSpawner : MonoBehaviour
             var e = enemies[k];
             if (e == null) continue;
             Vector3 c = e.transform.position;
-            if (!e.flybyPlayed && c.z - zp < 25f)
+            // TIEs don't dodge rocks perfectly either
+            bool crashed = false;
+            foreach (var rock in asteroids)
+            {
+                if (rock == null) continue;
+                float rr = rock.radius + e.radius * 0.8f;
+                if ((rock.transform.position - c).sqrMagnitude < rr * rr) { crashed = true; break; }
+            }
+            if (crashed) { DestroyEnemy(e, false); continue; }
+            if (!e.flybyPlayed && (c - pp).sqrMagnitude < 25f * 25f)
             {
                 e.flybyPlayed = true;
                 if (SoundManager.I) SoundManager.Play(SoundManager.I.flyby, 0.5f, Random.Range(0.9f, 1.15f));
             }
-            if (Mathf.Abs(c.z - zp) > e.radius + 3f) continue;
+            float reach = e.radius + 3f;
+            if ((c - pp).sqrMagnitude > reach * reach) continue;
             for (int i = 0; i < n; i++)
             {
                 float r = e.radius + radii[i];
@@ -244,9 +549,10 @@ public class FieldSpawner : MonoBehaviour
             var p = pickups[k];
             if (p == null) continue;
             float r = p.radius + 1.2f;
-            if ((p.transform.position - player.transform.position).sqrMagnitude < r * r)
+            if ((p.transform.position - pp).sqrMagnitude < r * r)
             {
                 game.PickupCollected(p.shield, p.transform.position);
+                Forget(p.gameObject);
                 Destroy(p.gameObject);
                 pickups.RemoveAt(k);
             }
@@ -255,16 +561,44 @@ public class FieldSpawner : MonoBehaviour
 
     void DestroyAsteroid(Asteroid a, bool byPlayer)
     {
-        Boom(a.transform.position, a.radius * 0.8f, Vector3.zero, true);
-        if (byPlayer) game.TargetDestroyed(Mathf.RoundToInt(10 * a.radius * a.radius + 10));
+        Shatter(a);
+        if (byPlayer) game.TargetDestroyed(Mathf.RoundToInt(10 * Mathf.Min(a.radius, 8f) * Mathf.Min(a.radius, 8f) + 10));
         asteroids.Remove(a);
+        Forget(a.gameObject);
         Destroy(a.gameObject);
+    }
+
+    // The rock simply falls apart: a handful of chunks drift slowly away from its centre with a lazy tumble
+    // and fade out (shrink away). No flash, sparks or smoke.
+    void Shatter(Asteroid a)
+    {
+        Vector3 c = a.transform.position;
+        float r = a.radius;
+        float scale = Mathf.Clamp(r * 0.8f, 0.8f, 6f);
+        if (SoundManager.I)
+            SoundManager.Play(SoundManager.I.explosion, Mathf.Clamp01(0.15f + scale * 0.06f),
+                              Random.Range(0.6f, 0.75f) / Mathf.Sqrt(Mathf.Max(1f, scale * 0.6f)));
+
+        int n = Mathf.Clamp(Mathf.RoundToInt(4 + r * 1.2f), 5, 9);
+        for (int i = 0; i < n; i++)
+        {
+            Vector3 dir = Random.onUnitSphere;
+            var go = Instantiate(asteroidPrefabs[Random.Range(0, asteroidPrefabs.Length)],
+                                 c + dir * r * Random.Range(0.15f, 0.4f), Random.rotation, transform);
+            var rock = go.GetComponent<Asteroid>();
+            if (rock) Destroy(rock);   // fragments are pure visuals - no collisions, no scoring
+            float size = r * Random.Range(0.3f, 0.5f);
+            go.transform.localScale = new Vector3(Random.Range(0.85f, 1.15f), Random.Range(0.75f, 1f), Random.Range(0.85f, 1.15f)) * size;
+            float speed = Random.Range(1.5f, 3.5f) * Mathf.Pow(r, 0.3f);
+            float spin = Random.Range(4f, 12f);
+            go.AddComponent<Fragment>().Init(dir * speed, spin, Random.Range(2.5f, 3.2f));
+        }
     }
 
     void DestroyEnemy(EnemyFighter e, bool byPlayer)
     {
         Boom(e.transform.position, 1.6f, e.velocity, false);
-        if (byPlayer) game.TargetDestroyed(150);
+        if (byPlayer) { game.TargetDestroyed(150); game.EnemyKilled(); }
         enemies.Remove(e);
         Destroy(e.gameObject);
     }
@@ -333,6 +667,29 @@ public class FieldSpawner : MonoBehaviour
         }
     }
 
+    // Lead (intercept) point of the enemy closest to the line of sight: where to shoot so a laser
+    // (which inherits the ship's velocity) meets it. Only enemies within maxAngle of 'forward' and 500 m.
+    public bool FindLead(Vector3 origin, Vector3 forward, Vector3 shipVelocity, float laserSpeed, float maxAngle, out Vector3 lead)
+    {
+        lead = Vector3.zero;
+        float best = maxAngle;
+        bool found = false;
+        foreach (var e in enemies)
+        {
+            if (e == null) continue;
+            Vector3 to = e.transform.position - origin;
+            float d = to.magnitude;
+            if (d > 500f || d < 3f) continue;
+            Vector3 rel = e.velocity - shipVelocity;
+            float t = d / laserSpeed;
+            for (int i = 0; i < 3; i++) t = (to + rel * t).magnitude / laserSpeed;
+            Vector3 p = e.transform.position + rel * t;
+            float ang = Vector3.Angle(forward, p - origin);
+            if (ang < best) { best = ang; lead = p; found = true; }
+        }
+        return found;
+    }
+
     static bool SegmentSphere(Vector3 a, Vector3 b, Vector3 c, float r, out Vector3 point)
     {
         Vector3 ab = b - a;
@@ -342,6 +699,8 @@ public class FieldSpawner : MonoBehaviour
     }
 
     // Is there a target on the line of fire (within range) - the crosshair changes colour
+    public IReadOnlyList<EnemyFighter> Enemies => enemies;
+
     public bool TargetInLine(Vector3 start, Vector3 dir, float distance)
     {
         Vector3 b = start + dir * distance;
