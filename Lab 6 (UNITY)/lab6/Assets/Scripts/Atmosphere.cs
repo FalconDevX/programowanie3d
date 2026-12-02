@@ -11,9 +11,13 @@ using UnityEngine.Rendering.Universal;
 public class Atmosphere : MonoBehaviour
 {
     // direction TOWARDS the sun: ahead of the ship (+Z), up and to the right - the field is back-lit
-    static readonly Vector3 SunDir = new Vector3(0.42f, 0.36f, 1f).normalized;
-    static readonly Color Haze = new Color(0.16f, 0.25f, 0.29f);
-    static readonly Color SunLight = new Color(0.86f, 0.97f, 1f);
+    // (a level can override the palette and the sun direction - see LevelDefinition.haze / light / sunDir / fog)
+    Vector3 SunDir = new Vector3(0.42f, 0.36f, 1f).normalized;
+    Color Haze = new Color(0.16f, 0.25f, 0.29f);
+    Color SunLight = new Color(0.86f, 0.97f, 1f);
+    bool warm;              // custom (warm, golden) palette instead of the teal one
+    Color rayColor = new Color(0.55f, 0.85f, 0.95f);
+    Transform flare;        // star-shaped lens flare on the sun (warm levels)
 
     Light sun, fill;
     Transform cam;
@@ -32,6 +36,7 @@ public class Atmosphere : MonoBehaviour
     // defaults of the render pipeline asset (restored when leaving ULTRA)
     static int baseMsaa = -1;
     static float baseShadowDistance;
+    static int baseShadowRes, baseCascades;
 
     public static Atmosphere Create(LevelDefinition level, Light sun, Transform cam, PlayerShip player, Material glow)
     {
@@ -49,18 +54,27 @@ public class Atmosphere : MonoBehaviour
     {
         mpb = new MaterialPropertyBlock();
         Color tint = Color.Lerp(Color.white, level.sunColor, 0.25f);
+        warm = level.haze.a > 0f;
+        if (warm)
+        {
+            Haze = level.haze;
+            SunLight = level.light;
+            rayColor = new Color(1f, 0.8f, 0.5f);
+            tint = Color.white;
+        }
+        if (level.sunDir.sqrMagnitude > 0f) SunDir = level.sunDir.normalized;
 
         // ---- fog: rocks fade into the haze with distance (also hides the streaming edge of the field)
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.ExponentialSquared;
-        RenderSettings.fogColor = Haze * tint;
-        RenderSettings.fogDensity = 0.0034f;
+        RenderSettings.fogColor = Haze * tint * (warm ? 1f : 0.7f);
+        RenderSettings.fogDensity = level.fog > 0f ? level.fog : 0.0034f;
 
         // ---- cool ambient: shadow sides stay readable but dark and blue-green
         RenderSettings.ambientMode = AmbientMode.Trilight;
-        RenderSettings.ambientSkyColor = new Color(0.30f, 0.42f, 0.47f);
-        RenderSettings.ambientEquatorColor = new Color(0.17f, 0.24f, 0.27f);
-        RenderSettings.ambientGroundColor = new Color(0.07f, 0.09f, 0.11f);
+        RenderSettings.ambientSkyColor = warm ? new Color(0.1f, 0.085f, 0.065f) : new Color(0.30f, 0.42f, 0.47f);
+        RenderSettings.ambientEquatorColor = warm ? new Color(0.055f, 0.045f, 0.035f) : new Color(0.17f, 0.24f, 0.27f);
+        RenderSettings.ambientGroundColor = warm ? new Color(0.05f, 0.04f, 0.035f) : new Color(0.07f, 0.09f, 0.11f);
         RenderSettings.ambientIntensity = 1f;
 
         // ---- key light: the sun ahead, shining back towards the ship
@@ -68,7 +82,7 @@ public class Atmosphere : MonoBehaviour
         {
             sun.transform.rotation = Quaternion.LookRotation(-SunDir, Vector3.up);
             sun.color = SunLight * tint;
-            sun.intensity = 3.2f;
+            sun.intensity = warm ? 3.6f : 3.2f;
             sun.shadows = LightShadows.Soft;
             sun.shadowStrength = 0.85f;
             RenderSettings.sun = sun;
@@ -78,14 +92,15 @@ public class Atmosphere : MonoBehaviour
         fill.transform.SetParent(transform, false);
         fill.type = LightType.Directional;
         fill.transform.rotation = Quaternion.LookRotation(new Vector3(0.3f, -0.2f, 1f), Vector3.up);
-        fill.color = new Color(0.45f, 0.75f, 0.85f);
-        fill.intensity = 0.45f;
+        fill.color = warm ? new Color(0.55f, 0.45f, 0.35f) : new Color(0.45f, 0.75f, 0.85f);
+        fill.intensity = warm ? 0.12f : 0.45f;
         fill.shadows = LightShadows.None;
 
         if (glow != null)
         {
             hazeSphere = HazeSphere();
             glare = Glare();
+            if (warm) flare = Flare();
             rayMat = new Material(glow) { name = "Light Shaft" };
             rayMat.mainTexture = ShaftTexture();
             if (rayMat.HasProperty("_Fresnel")) rayMat.SetFloat("_Fresnel", 0f);
@@ -97,7 +112,7 @@ public class Atmosphere : MonoBehaviour
             dust = d.GetComponent<ParticleSystem>();
             dustBaseRate = dust.emission.rateOverDistance.constant;
             var m = dust.main;
-            m.startColor = new Color(0.75f, 0.92f, 1f, 0.7f);
+            m.startColor = warm ? new Color(1f, 0.82f, 0.55f, 0.75f) : new Color(0.75f, 0.92f, 1f, 0.7f);
         }
 
         Settings.Changed += ApplyQuality;
@@ -135,9 +150,16 @@ public class Atmosphere : MonoBehaviour
     static void SetPipeline(bool ultra)
     {
         if (!(GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp)) return;
-        if (baseMsaa < 0) { baseMsaa = urp.msaaSampleCount; baseShadowDistance = urp.shadowDistance; }
+        if (baseMsaa < 0)
+        {
+            baseMsaa = urp.msaaSampleCount; baseShadowDistance = urp.shadowDistance;
+            baseShadowRes = urp.mainLightShadowmapResolution; baseCascades = urp.shadowCascadeCount;
+        }
         urp.msaaSampleCount = ultra ? 4 : baseMsaa;
         urp.shadowDistance = ultra ? Mathf.Max(baseShadowDistance, 220f) : baseShadowDistance;
+        // sharper, steadier rock self-shadowing on ULTRA
+        urp.mainLightShadowmapResolution = ultra ? Mathf.Max(baseShadowRes, 4096) : baseShadowRes;
+        urp.shadowCascadeCount = ultra ? Mathf.Max(baseCascades, 4) : baseCascades;
     }
 
     void LateUpdate()
@@ -149,6 +171,11 @@ public class Atmosphere : MonoBehaviour
         {
             glare.position = c + SunDir * 1800f;
             glare.rotation = Quaternion.LookRotation(glare.position - c);
+        }
+        if (flare != null)
+        {
+            flare.position = c + SunDir * 1750f;
+            flare.rotation = Quaternion.LookRotation(flare.position - c, cam.up);
         }
 
         Vector3 pp = player != null ? player.transform.position : c;
@@ -168,7 +195,7 @@ public class Atmosphere : MonoBehaviour
             float near = Mathf.SmoothStep(0f, 1f, (dist - 25f) / 60f);
             float side = Mathf.Clamp01(fwd.magnitude / Mathf.Max(1f, dist) * 1.6f);
             float a = rayAlpha[i] * near * side;
-            mpb.SetColor("_Color", new Color(0.55f, 0.85f, 0.95f, a));
+            mpb.SetColor("_Color", new Color(rayColor.r, rayColor.g, rayColor.b, a));
             r.GetComponent<MeshRenderer>().SetPropertyBlock(mpb);
         }
     }
@@ -271,7 +298,7 @@ public class Atmosphere : MonoBehaviour
         var r = go.AddComponent<MeshRenderer>();
         var mat = new Material(glow) { name = "Haze Sky", renderQueue = 2900 };
         mat.mainTexture = Texture2D.whiteTexture;
-        mat.SetColor("_Color", Haze * 1.6f);
+        mat.SetColor("_Color", warm ? Haze * 1.1f : Haze * 1.0f);
         if (mat.HasProperty("_Fresnel")) mat.SetFloat("_Fresnel", 0f);
         r.sharedMaterial = mat;
         r.shadowCastingMode = ShadowCastingMode.Off;
@@ -303,7 +330,44 @@ public class Atmosphere : MonoBehaviour
         var rr = go.AddComponent<MeshRenderer>();
         var mat = new Material(glow) { name = "Sun Glare", renderQueue = 2950 };
         mat.mainTexture = tex;
-        mat.SetColor("_Color", new Color(1.2f, 1.45f, 1.5f, 1f));
+        mat.SetColor("_Color", warm ? new Color(1.7f, 1.35f, 0.9f, 1f) : new Color(1.2f, 1.45f, 1.5f, 1f));
+        if (mat.HasProperty("_Fresnel")) mat.SetFloat("_Fresnel", 0f);
+        rr.sharedMaterial = mat;
+        rr.shadowCastingMode = ShadowCastingMode.Off;
+        return go.transform;
+    }
+
+    // star-shaped lens flare: a white-hot core with long thin spikes and a faint rainbow ring (camera-aligned quad)
+    Transform Flare()
+    {
+        const int S = 256;
+        var tex = new Texture2D(S, S, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp };
+        var px = new Color[S * S];
+        for (int y = 0; y < S; y++)
+            for (int x = 0; x < S; x++)
+            {
+                float u = x / (S - 1f) * 2f - 1f, w = y / (S - 1f) * 2f - 1f;
+                float r = Mathf.Sqrt(u * u + w * w), a = Mathf.Atan2(w, u);
+                float core = Mathf.Exp(-r * r * 900f) * 6f + Mathf.Exp(-r * r * 120f) * 1.2f;
+                // 4 main spikes + 4 thinner diagonal ones, fading out along their length
+                float s4 = Mathf.Pow(Mathf.Abs(Mathf.Cos(a * 2f)), 260f) * Mathf.Exp(-r * 3.2f) * 1.6f;
+                float s8 = Mathf.Pow(Mathf.Abs(Mathf.Sin(a * 2f)), 500f) * Mathf.Exp(-r * 6f) * 0.7f;
+                float ring = Mathf.Exp(-Mathf.Pow((r - 0.42f) / 0.03f, 2f)) * 0.05f;
+                float c = (core + s4 + s8) * Mathf.Clamp01((1f - r) * 3f);
+                var col = new Color(c + ring * 1.4f, c + ring * 0.6f, c + ring * 1.2f, 1f);
+                px[y * S + x] = col;
+            }
+        tex.SetPixels(px);
+        tex.Apply(true);
+
+        var go = new GameObject("Sun Flare");
+        go.transform.SetParent(transform, false);
+        go.transform.localScale = Vector3.one * 900f;
+        go.AddComponent<MeshFilter>().sharedMesh = QuadMesh();
+        var rr = go.AddComponent<MeshRenderer>();
+        var mat = new Material(glow) { name = "Sun Flare", renderQueue = 2960 };
+        mat.mainTexture = tex;
+        mat.SetColor("_Color", new Color(1.6f, 1.5f, 1.35f, 1f));
         if (mat.HasProperty("_Fresnel")) mat.SetFloat("_Fresnel", 0f);
         rr.sharedMaterial = mat;
         rr.shadowCastingMode = ShadowCastingMode.Off;

@@ -183,7 +183,21 @@ public static class RealismSetup
             foreach (var r in root.GetComponentsInChildren<MeshRenderer>())
             {
                 var mats = r.sharedMaterials;
-                for (int i = 0; i < mats.Length; i++) mats[i] = m;
+                for (int i = 0; i < mats.Length; i++)
+                {
+                    // the high-detail rocks keep their own maps - they only get the close-up detail layer
+                    if (mats[i] != null && mats[i].name.StartsWith("Asteroid_Rock"))
+                    {
+                        mats[i].SetTexture("_DetailAlbedoMap", detail);
+                        mats[i].SetTexture("_DetailNormalMap", detailN);
+                        mats[i].SetTextureScale("_DetailAlbedoMap", new Vector2(6f, 6f));
+                        mats[i].SetFloat("_DetailAlbedoMapScale", 0.8f);
+                        mats[i].SetFloat("_DetailNormalMapScale", 0.7f);
+                        mats[i].EnableKeyword("_DETAIL_MULX2");
+                        EditorUtility.SetDirty(mats[i]);
+                    }
+                    else mats[i] = m;
+                }
                 r.sharedMaterials = mats;
             }
             PrefabUtility.SaveAsPrefabAsset(root, path);

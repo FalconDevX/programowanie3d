@@ -35,6 +35,8 @@ public static class ProjectBuilder
     static readonly Color TextColor = new Color(0.84f, 0.85f, 0.87f);
     static readonly Color Dim = new Color(0.72f, 0.74f, 0.77f);
     static readonly Color Accent = new Color(1f, 1f, 1f);
+    static readonly Color Gold = new Color(1f, 0.8f, 0.12f);
+    static Sprite sFrame, sEmblem;
     static readonly Color Danger = new Color(1f, 0.4f, 0.32f);
     static readonly Color PanelColor = new Color(0.015f, 0.018f, 0.025f, 0.9f);
 
@@ -98,6 +100,8 @@ public static class ProjectBuilder
         menuBackground = ImportSprite("Assets/Art/UI/MenuBackground.jpg", Vector4.zero, 4096);
         gradient = ImportSprite("Assets/Art/UI/Gradient.png", Vector4.zero);
         sBrackets = ImportSprite("Assets/Art/UI/Brackets.png", new Vector4(24, 24, 24, 24));
+        sFrame = ImportSprite("Assets/Art/UI/Frame.png", new Vector4(8, 8, 8, 8));
+        sEmblem = ImportSprite("Assets/Art/UI/Emblem.png", Vector4.zero);
         sHandle = ImportSprite("Assets/Art/UI/SliderHandle.png", Vector4.zero);
         sCheckbox = ImportSprite("Assets/Art/UI/Checkbox.png", Vector4.zero);
         sCheckmark = ImportSprite("Assets/Art/UI/Checkmark.png", Vector4.zero);
@@ -290,7 +294,7 @@ public static class ProjectBuilder
     {
         var d = new GameObject("SoundManager").AddComponent<SoundManager>();
         AudioClip C(string n) => AssetDatabase.LoadAssetAtPath<AudioClip>($"Assets/Audio/{n}.wav");
-        d.music = C("Music"); d.laser = C("Laser"); d.torpedo = C("Torpedo"); d.explosion = C("Explosion"); d.hit = C("Hit");
+        d.music = C("Music"); d.laser = C("Laser"); d.torpedo = C("Torpedo"); d.explosion = C("Explosion"); d.asteroidExplosions = new[] { C("AsteroidExplosion1"), C("AsteroidExplosion2"), C("AsteroidExplosion3"), C("AsteroidExplosion4") }; d.hit = C("Hit");
         d.click = C("Click"); d.hover = C("Hover"); d.pickup = C("Pickup"); d.levelComplete = C("LevelComplete");
         d.countdown = C("Countdown"); d.go = C("Go"); d.flyby = C("Flyby");
     }
@@ -398,6 +402,26 @@ public static class ProjectBuilder
     {
         var b = ButtonBase(parent, text, pos, size, fontSize, TextAnchor.MiddleLeft, null);
         UnityEventTools.AddIntPersistentListener(b.onClick, action, arg);
+        return b;
+    }
+
+    // main-menu entry: centred grey label, gold label + gold outline frame on hover / selection
+    static Button MenuButton(Transform parent, string text, Vector2 pos, Vector2 size, UnityAction action)
+    {
+        var b = ButtonBase(parent, text, pos, size, 34, TextAnchor.MiddleCenter, null);
+        if (action != null) UnityEventTools.AddPersistentListener(b.onClick, action);
+        var fx = b.GetComponent<ButtonEffect>();
+        var frame = (Image)fx.brackets;
+        frame.sprite = sFrame;
+        frame.type = Image.Type.Sliced;
+        frame.material = null;
+        frame.rectTransform.offsetMin = new Vector2(0f, 0f);
+        frame.rectTransform.offsetMax = new Vector2(0f, 0f);
+        fx.normalColor = new Color(0.66f, 0.68f, 0.7f);
+        fx.hoverColor = Gold;
+        fx.slide = 0f;
+        var label = (Text)fx.label;
+        label.material = null;
         return b;
     }
 
@@ -531,40 +555,49 @@ public static class ProjectBuilder
         fit.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
         fit.aspectRatio = menuBackground.rect.width / menuBackground.rect.height;
         bg.gameObject.AddComponent<BackgroundDrift>();
-        // darkening on the left under the menu
-        var shade = Element("Shade", bgCanvas.transform, Vector2.zero, Vector2.zero);
-        shade.anchorMin = new Vector2(0f, 0f);
-        shade.anchorMax = new Vector2(0.45f, 1f);
-        shade.sizeDelta = Vector2.zero;
+        // darkening over the whole picture (the yellow title and the menu sit in the middle)
+        var shade = Stretch(Element("Shade", bgCanvas.transform, Vector2.zero, Vector2.zero));
         var si = shade.gameObject.AddComponent<Image>();
-        si.sprite = gradient;
-        si.color = new Color(0f, 0f, 0.02f, 0.75f);
+        si.color = new Color(0f, 0f, 0.01f, 0.5f);
         si.raycastTarget = false;
+        var vig = Stretch(Element("Vignette", bgCanvas.transform, Vector2.zero, Vector2.zero));
+        var vi = vig.gameObject.AddComponent<Image>();
+        vi.sprite = sVignette;
+        vi.color = new Color(0f, 0f, 0f, 0.85f);
+        vi.raycastTarget = false;
 
         var c = CreateCanvas(cam);
         var sc = Controller();
         var menu = c.gameObject.AddComponent<MainMenu>();
 
-        // title (top left)
-        var title = Anchor(Element("Title Block", c.transform, new Vector2(110, -70), new Vector2(1100, 150)), new Vector2(0f, 1f));
-        Label(title, "Title", "X-WING RUNNER", 110, TextColor, new Vector2(550, -70), new Vector2(1100, 140), TextAnchor.MiddleLeft, true, matGlowSoft);
+        // title (top centre): small "X-WING" between two gold lines, big "RUNNER", lines under it split by the emblem
+        var title = Anchor(Element("Title Block", c.transform, new Vector2(0, -60), new Vector2(1100, 330)), new Vector2(0.5f, 1f));
+        Label(title, "Title Top", "X-WING", 64, Gold, new Vector2(0, 112), new Vector2(400, 80), TextAnchor.MiddleCenter, true).font = fontBold;
+        Img(title, "Line TL", null, new Vector2(-355, 108), new Vector2(330, 7), Gold);
+        Img(title, "Line TR", null, new Vector2(355, 108), new Vector2(330, 7), Gold);
+        Label(title, "Title", "RUNNER", 168, Gold, new Vector2(0, 8), new Vector2(1100, 170), TextAnchor.MiddleCenter, true).font = fontBold;
+        Img(title, "Line BL", null, new Vector2(-300, -92), new Vector2(440, 7), Gold);
+        Img(title, "Line BR", null, new Vector2(300, -92), new Vector2(440, 7), Gold);
+        Img(title, "Emblem", sEmblem, new Vector2(0, -100), new Vector2(118, 118), Gold);
 
-        // menu items - plain text, left column
-        var col = Anchor(Element("Menu Items", c.transform, new Vector2(110, 40), new Vector2(560, 520)), new Vector2(0f, 0.5f));
-        Vector2 size = new Vector2(560, 66);
-        float y0 = 168f, step = 72f;
-        var play = TextButton(col, "PLAY", new Vector2(280, y0), size, 52, sc.StartGame);
+        // menu items - centred column, the selected / hovered one in a gold frame
+        var col = Anchor(Element("Menu Items", c.transform, new Vector2(0, -170), new Vector2(460, 420)), new Vector2(0.5f, 0.5f));
+        Vector2 size = new Vector2(440, 64);
+        float y0 = 150f, step = 70f;
+        var play = MenuButton(col, "PLAY", new Vector2(0, y0), size, sc.StartGame);
         menu.playLabel = play.transform.Find("Content/Text").GetComponent<Text>();
-        TextButton(col, "LEVELS", new Vector2(280, y0 - step), size, 52, menu.TogglePanel, 0);
-        TextButton(col, "SETTINGS", new Vector2(280, y0 - 2 * step), size, 52, menu.TogglePanel, 1);
-        TextButton(col, "INSTRUCTIONS", new Vector2(280, y0 - 3 * step), size, 52, sc.GoToInstructions);
-        TextButton(col, "QUIT", new Vector2(280, y0 - 4 * step), size, 52, sc.Quit);
+        var lv = MenuButton(col, "LEVELS", new Vector2(0, y0 - step), size, null);
+        UnityEventTools.AddIntPersistentListener(lv.onClick, menu.TogglePanel, 0);
+        var st = MenuButton(col, "SETTINGS", new Vector2(0, y0 - 2 * step), size, null);
+        UnityEventTools.AddIntPersistentListener(st.onClick, menu.TogglePanel, 1);
+        MenuButton(col, "INSTRUCTIONS", new Vector2(0, y0 - 3 * step), size, sc.GoToInstructions);
+        MenuButton(col, "QUIT", new Vector2(0, y0 - 4 * step), size, sc.Quit);
 
         Label(Anchor(Element("Version", c.transform, new Vector2(-60, 40), new Vector2(400, 40)), new Vector2(1f, 0f)),
               "Text", "v2.0", 22, Dim, new Vector2(200, 20), new Vector2(400, 40), TextAnchor.MiddleRight);
 
         // ---- level select panel
-        var lp = Panel(c.transform, "Panel Levels", new Vector2(300, -20), new Vector2(1100, 760), "SELECT LEVEL");
+        var lp = Panel(c.transform, "Panel Levels", new Vector2(0, -20), new Vector2(1100, 760), "SELECT LEVEL");
         int count = Levels.All.Length;
         var cards = new Button[count];
         var locks = new GameObject[count];
@@ -573,8 +606,9 @@ public static class ProjectBuilder
         {
             var def = Levels.All[i];
             bool enemies = def.enemyInterval > 0f;
-            float y = 190 - i * 104;
-            var card = TextButton(lp.transform, "", new Vector2(0, y), new Vector2(940, 88), 36, sc.PlayLevel, i);
+            float cardStep = count > 5 ? 88f : 104f;
+            float y = 205 - i * cardStep;
+            var card = TextButton(lp.transform, "", new Vector2(0, y), new Vector2(940, cardStep - 14f), 36, sc.PlayLevel, i);
             card.name = "Level Card " + (i + 1);
             var content = card.transform.Find("Content");
             var label = content.Find("Text").GetComponent<Text>();
@@ -591,14 +625,14 @@ public static class ProjectBuilder
             card.GetComponent<ButtonEffect>().disabledColor = new Color(0.55f, 0.53f, 0.5f, 0.45f);
             cards[i] = card;
         }
-        Label(lp.transform, "Hint", "Complete a level to unlock the next one.  Levels 3–5: enemy fighters!", 24, Dim,
+        Label(lp.transform, "Hint", "Complete a level to unlock the next one.  Levels 3–6: enemy fighters!", 24, Dim,
               new Vector2(0, -330), new Vector2(940, 40), TextAnchor.MiddleCenter);
         menu.levelCards = cards;
         menu.locks = locks;
         menu.bestScores = bests;
 
         // ---- settings panel
-        var sp = Panel(c.transform, "Panel Settings", new Vector2(300, -20), new Vector2(1100, 760), "SETTINGS");
+        var sp = Panel(c.transform, "Panel Settings", new Vector2(0, -20), new Vector2(1100, 760), "SETTINGS");
         var u = sp.gameObject.AddComponent<SettingsPanel>();
         float ry = 230f, dy = -58f;
         (u.master, u.masterValue) = SliderRow(sp.transform, "Master volume", ry, 0f, 1f); ry += dy;
@@ -620,6 +654,7 @@ public static class ProjectBuilder
         menu.panels = new[] { lp, sp };
 
         EventSystemObject();
+        Object.FindAnyObjectByType<EventSystem>().firstSelectedGameObject = play.gameObject;
         EditorSceneManager.SaveScene(s, Scenes[0]);
     }
 

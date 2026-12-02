@@ -16,6 +16,14 @@ public class LevelDefinition
     public Color sunColor;
     public int planet;            // background planet (0 forest, 1 gas giant, 2 desert, 3 ice, 4 lava, 5 city)
     public Vector3 planetOffset;  // planet position relative to the camera
+    public float planetScale = 1f;
+    public bool shattered;        // the planet is broken open: glowing core, chunks and debris flying off it
+
+    // look of the level (alpha 0 / zero vector = the default teal back-lit field, see Atmosphere)
+    public Color haze;            // fog / sky haze colour
+    public Color light;           // sun light colour
+    public Vector3 sunDir;        // direction towards the sun
+    public float fog;             // fog density (0 = default)
 }
 
 public static class Levels
@@ -37,6 +45,12 @@ public static class Levels
         new LevelDefinition { name = "BELT CORE", description = "Finale: everything at once, full throttle.",
             length = 3000, speed = 56, density = 16, minRadius = 0.8f, maxRadius = 5f, enemyInterval = 1.25f, enemySpeed = 62,
             sky = 2, skyRotation = 220, sunColor = new Color(1f, 0.75f, 0.6f), planet = 4, planetOffset = new Vector3(-500f, -330f, 1350f) },
+        new LevelDefinition { name = "SHATTERED WORLD", description = "Through the debris of a planet torn apart.",
+            length = 3200, speed = 54, density = 17, minRadius = 0.6f, maxRadius = 4.2f, enemyInterval = 1.6f, enemySpeed = 60,
+            sky = 0, skyRotation = 140, sunColor = new Color(1f, 0.9f, 0.75f), planet = 2,
+            planetOffset = new Vector3(390f, -70f, 640f), planetScale = 0.5f, shattered = true,
+            haze = new Color(0.045f, 0.033f, 0.02f, 1f), light = new Color(1f, 0.86f, 0.64f, 1f),
+            sunDir = new Vector3(-0.62f, 0.14f, 1f), fog = 0.0011f },
     };
 
     public static int Unlocked
@@ -73,7 +87,7 @@ public static class Levels
 // State passed between scenes
 public static class GameState
 {
-    public static int level;          // index 0..4
+    public static int level;          // index 0..5
     public static int score;
     public static int kills;
     public static float time;         // race time of the last flight (0 = not finished)

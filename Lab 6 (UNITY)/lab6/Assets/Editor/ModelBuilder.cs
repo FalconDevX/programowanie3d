@@ -288,8 +288,11 @@ public static class ModelBuilder
 
     // ------------------------------------------------------------------ asteroids (imported asteroid pack)
 
+    const string RockDir = "Assets/Models/Asteroids2";
+
     static GameObject[] Asteroids(out Mesh debrisMesh, out Material debrisMaterial)
     {
+        if (File.Exists($"{RockDir}/Rock1.obj")) return HighDetailRocks(out debrisMesh, out debrisMaterial);
         var src = SpawnUnpacked(Imported("Asteroids"));
         var renderers = src.GetComponentsInChildren<MeshRenderer>();
         var list = new List<GameObject>();
@@ -318,6 +321,70 @@ public static class ModelBuilder
         }
         Object.DestroyImmediate(src);
         return list.ToArray();
+    }
+
+    // High-detail asteroid pack (Assets/Models/Asteroids2): 6 scanned-looking rocks (OBJ), each with its own
+    // 1K albedo + normal map. Replaces the old glTF pack; stale Asteroid prefabs beyond the 6 are deleted.
+    static GameObject[] HighDetailRocks(out Mesh debrisMesh, out Material debrisMaterial)
+    {
+        var list = new List<GameObject>();
+        debrisMesh = null;
+        debrisMaterial = null;
+        for (int i = 1; File.Exists($"{RockDir}/Rock{i}.obj"); i++)
+        {
+            var mi = (ModelImporter)AssetImporter.GetAtPath($"{RockDir}/Rock{i}.obj");
+            if (mi != null && (mi.materialImportMode != ModelImporterMaterialImportMode.None || mi.importNormals != ModelImporterNormals.Import))
+            {
+                mi.materialImportMode = ModelImporterMaterialImportMode.None;
+                mi.importNormals = ModelImporterNormals.Import;
+                mi.importAnimation = false;
+                mi.SaveAndReimport();
+            }
+            Mesh mesh = null;
+            foreach (var o in AssetDatabase.LoadAllAssetsAtPath($"{RockDir}/Rock{i}.obj"))
+                if (o is Mesh m) { mesh = m; break; }
+            if (mesh == null) continue;
+
+            var albedo = RockTex($"{RockDir}/Rock{i}_Albedo.png", false);
+            var normal = RockTex($"{RockDir}/Rock{i}_Normal.png", true);
+            var mat = Lit("Asteroid_Rock" + i, new Color(0.86f, 0.83f, 0.8f), 0.1f, 0f, albedo);
+            mat.SetTexture("_BumpMap", normal);
+            mat.SetFloat("_BumpScale", 1.15f);
+            mat.EnableKeyword("_NORMALMAP");
+            mat.enableInstancing = true;
+            EditorUtility.SetDirty(mat);
+
+            var root = new GameObject("Asteroid" + i);
+            var child = new GameObject("Mesh");
+            child.transform.SetParent(root.transform, false);
+            child.AddComponent<MeshFilter>().sharedMesh = mesh;
+            child.AddComponent<MeshRenderer>().sharedMaterial = mat;
+            var mb = mesh.bounds;
+            float s = 2f / Mathf.Max(mb.size.x, Mathf.Max(mb.size.y, mb.size.z));
+            child.transform.localScale = Vector3.one * s;
+            child.transform.localPosition = -mb.center * s;
+            root.AddComponent<Asteroid>();
+            list.Add(SavePrefab(root, root.name));
+            if (debrisMesh == null) { debrisMesh = mesh; debrisMaterial = mat; }
+        }
+        for (int i = list.Count + 1; i <= 20; i++) AssetDatabase.DeleteAsset($"{PrefabDir}/Asteroid{i}.prefab");
+        return list.ToArray();
+    }
+
+    static Texture2D RockTex(string path, bool normal)
+    {
+        var ti = (TextureImporter)AssetImporter.GetAtPath(path);
+        var type = normal ? TextureImporterType.NormalMap : TextureImporterType.Default;
+        if (ti.textureType != type || ti.anisoLevel != 8 || ti.alphaSource != TextureImporterAlphaSource.None)
+        {
+            ti.textureType = type;
+            ti.alphaSource = TextureImporterAlphaSource.None;
+            ti.anisoLevel = 8;
+            ti.maxTextureSize = 1024;
+            ti.textureCompression = TextureImporterCompression.CompressedHQ;
+            ti.SaveAndReimport();
+        }
+        return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
     }
 
     // ------------------------------------------------------------------ weapons

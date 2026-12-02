@@ -98,6 +98,11 @@ public class GameManager : MonoBehaviour
         {
             planet = Instantiate(planetPrefabs[Mathf.Clamp(level.planet, 0, planetPrefabs.Length - 1)]).transform;
             planetOffset = level.planetOffset;
+            planet.localScale *= level.planetScale;
+            planet.position = chaseCamera.transform.position + planetOffset;
+            if (level.shattered)
+                ShatteredPlanet.Create(planet, field.asteroidPrefabs, Effects.I != null ? Effects.I.particleMaterial : null,
+                                       chaseCamera.transform, level.sunDir.sqrMagnitude > 0f ? level.sunDir : new Vector3(0.42f, 0.36f, 1f));
         }
 
         player.speed = level.speed;
@@ -114,6 +119,8 @@ public class GameManager : MonoBehaviour
         if (Effects.I != null) Effects.SpaceDust(chaseCamera.transform, Effects.I.particleMaterial);
         // teal haze, back-lit field, light shafts, sun glare (amount depends on the quality setting)
         Atmosphere.Create(level, sun, chaseCamera.transform, player, Effects.I != null ? Effects.I.particleMaterial : null);
+        // level 1 is the training run: the flight officer's hologram explains the controls
+        if (GameState.level == 0) Tutorial.Create(this, player, canvasRect, distanceText.font);
 
         // finish gate - fixed in the middle of the asteroid field at the end of the route
         Instantiate(finishGatePrefab, gatePos, Quaternion.identity);

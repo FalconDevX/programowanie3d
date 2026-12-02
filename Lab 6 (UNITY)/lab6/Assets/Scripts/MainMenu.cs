@@ -22,7 +22,12 @@ public class MainMenu : MonoBehaviour
         Cursor.lockState = CursorLockMode.None;
         foreach (var p in panels) SetPanel(p, 0f, false);
         RefreshCards();
-        EmphasiseTitle();
+        // the gold centred title (with the emblem) is final as built - the older logo effect only for the old layout
+        var block = transform.Find("Title Block");
+        if (block != null && block.Find("Emblem") == null) EmphasiseTitle();
+        // the first entry starts selected (gold frame), like a console menu
+        var es = UnityEngine.EventSystems.EventSystem.current;
+        if (es != null && es.firstSelectedGameObject != null) es.SetSelectedGameObject(es.firstSelectedGameObject);
     }
 
     // Logo-style title: "X-WING" in a big spaced metallic face with a light sweep, an engine-glow accent line

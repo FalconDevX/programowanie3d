@@ -18,8 +18,9 @@ public class Asteroid : MonoBehaviour
         spin = Random.insideUnitSphere * Random.Range(5f, 30f) / Mathf.Max(1f, r * 0.5f);
         transform.rotation = Random.rotation;
         targetScale = Vector3.one * r * Random.Range(0.9f, 1.1f);
-        targetScale.x *= Random.Range(0.85f, 1.2f);
-        targetScale.y *= Random.Range(0.8f, 1.1f);
+        // varied proportions: chunky blocks, flattened slabs and long shards
+        targetScale.x *= Random.Range(0.8f, 1.35f);
+        targetScale.y *= Random.Range(0.65f, 1.1f);
         transform.localScale = Vector3.zero;
         appear = 0f;
     }

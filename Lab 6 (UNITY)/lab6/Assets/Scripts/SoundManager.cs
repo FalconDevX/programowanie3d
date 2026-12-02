@@ -6,6 +6,17 @@ public class SoundManager : MonoBehaviour
     public static SoundManager I { get; private set; }
 
     public AudioClip music, laser, torpedo, explosion, hit, click, hover, pickup, levelComplete, countdown, go, flyby;
+    public AudioClip[] asteroidExplosions;   // a rock breaking up - one picked at random (never the same twice in a row)
+    int lastRock = -1;
+
+    public AudioClip AsteroidExplosion()
+    {
+        if (asteroidExplosions == null || asteroidExplosions.Length == 0) return explosion;
+        int i = Random.Range(0, asteroidExplosions.Length);
+        if (i == lastRock && asteroidExplosions.Length > 1) i = (i + 1) % asteroidExplosions.Length;
+        lastRock = i;
+        return asteroidExplosions[i] != null ? asteroidExplosions[i] : explosion;
+    }
 
     AudioSource musicSource;
     AudioSource sfxSource;
