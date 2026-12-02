@@ -413,14 +413,16 @@ public static class RealismSetup
         var p = AssetDatabase.LoadAssetAtPath<VolumeProfile>("Assets/Materials/PostProcessing.asset");
         if (p == null) return;
         if (!p.TryGet(out MotionBlur mb)) mb = p.Add<MotionBlur>(true);
-        mb.active = true;
+        // off: in the cockpit view the camera turns with the ship, so camera motion blur smeared the whole
+        // picture - cockpit included - on every turn
+        mb.active = false;
         mb.mode.Override(MotionBlurMode.CameraOnly);
         mb.quality.Override(MotionBlurQuality.Medium);
         mb.intensity.Override(0.35f);
         mb.clamp.Override(0.05f);
         if (!p.TryGet(out ChromaticAberration ca)) ca = p.Add<ChromaticAberration>(true);
         ca.active = true;
-        ca.intensity.Override(0.12f);
+        ca.intensity.Override(0.05f);
         if (!p.TryGet(out FilmGrain fg)) fg = p.Add<FilmGrain>(true);
         fg.active = true;
         fg.type.Override(FilmGrainLookup.Thin1);
@@ -428,8 +430,11 @@ public static class RealismSetup
         fg.response.Override(0.85f);
         if (p.TryGet(out Bloom b))
         {
-            b.intensity.Override(1.2f);
-            b.scatter.Override(0.75f);
+            // only really bright things glow (sun, engines, lasers) - the bright haze no longer blooms
+            // across the whole picture and softens it
+            b.threshold.Override(1.05f);
+            b.intensity.Override(0.85f);
+            b.scatter.Override(0.62f);
         }
         foreach (var c in p.components) EditorUtility.SetDirty(c);
         EditorUtility.SetDirty(p);

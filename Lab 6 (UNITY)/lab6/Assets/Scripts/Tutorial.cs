@@ -146,7 +146,7 @@ public class Tutorial : MonoBehaviour
             }
         }
 
-        Projector(stage, b);
+        Projector(stage, b, fwd);
         b.Encapsulate(StagePos + new Vector3(-0.09f, 0f, 0f));
         b.Encapsulate(StagePos + new Vector3(0.09f, 0f, 0f));
 
@@ -196,7 +196,7 @@ public class Tutorial : MonoBehaviour
 
     // projection under the figure: no device, just light - a blazing point at the bottom edge and a cone of
     // light (with brighter streaks inside) widening up to the figure it builds
-    void Projector(Transform stage, Bounds figure)
+    void Projector(Transform stage, Bounds figure, Vector3 fwd)
     {
         figureTop = figure.size.y;
         var beamShader = Resources.Load<Shader>("Pilot/HoloBeam");
@@ -210,6 +210,8 @@ public class Tutorial : MonoBehaviour
         float[] radius = { 1f, 0.86f, 0.72f, 0.58f, 0.44f, 0.3f, 0.16f };
         for (int i = 0; i < radius.Length; i++)
             Cone(stage, "Beam " + i, beamMat, 0f, 0.002f + 0.004f * radius[i], rTop * radius[i], top, 0.55f + 0.25f * (1f - radius[i]), i * 0.137f);
+
+        RayFan(stage, beamShader, fwd, rTop, top);
 
         var glowMat = new Material(beamShader) { name = "Projector Glow" };
         glowMat.mainTexture = GlowTexture();
@@ -226,6 +228,87 @@ public class Tutorial : MonoBehaviour
     }
 
     Transform glowQuad;
+
+    // a fan of thin light rays from the emitter up into the figure, in the plane facing the camera;
+    // each ray has its own width and brightness and flickers on its own
+    Mesh rayMesh;
+    Color[] rayColors;
+    float[] rayBase, raySeed;
+
+    void RayFan(Transform stage, Shader shader, Vector3 fwd, float rTop, float top)
+    {
+        const int N = 48;
+        Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
+        var v = new Vector3[N * 4];
+        var uv = new Vector2[N * 4];
+        rayColors = new Color[N * 4];
+        rayBase = new float[N];
+        raySeed = new float[N];
+        var tri = new int[N * 6];
+        for (int i = 0; i < N; i++)
+        {
+            float t = (i + Random.Range(-0.4f, 0.4f)) / (N - 1f) * 2f - 1f;          // -1..1 across the fan
+            float x = t * rTop * 2.1f;
+            float yTop = top + Random.Range(0.02f, 0.14f);                              // some reach well into the figure
+            float w0 = Random.Range(0.0006f, 0.0016f), w1 = Random.Range(0.003f, 0.013f);
+            Vector3 b = Vector3.up * 0.003f + right * Random.Range(-0.002f, 0.002f);
+            Vector3 e = Vector3.up * yTop + right * x;
+            Vector3 dir = (e - b).normalized;
+            Vector3 side = Vector3.Cross(dir, fwd).normalized;
+            int o = i * 4;
+            v[o] = b - side * w0; v[o + 1] = b + side * w0; v[o + 2] = e - side * w1; v[o + 3] = e + side * w1;
+            uv[o] = new Vector2(0, 0); uv[o + 1] = new Vector2(1, 0); uv[o + 2] = new Vector2(0, 1); uv[o + 3] = new Vector2(1, 1);
+            rayBase[i] = Random.Range(0.35f, 1f) * (1f - 0.35f * Mathf.Abs(t));
+            raySeed[i] = Random.Range(0f, 100f);
+            int q = i * 6;
+            tri[q] = o; tri[q + 1] = o + 2; tri[q + 2] = o + 1; tri[q + 3] = o + 1; tri[q + 4] = o + 2; tri[q + 5] = o + 3;
+        }
+        rayMesh = new Mesh { name = "Ray Fan", vertices = v, uv = uv, triangles = tri };
+        rayMesh.colors = rayColors;
+        rayMesh.RecalculateBounds();
+        var go = new GameObject("Ray Fan");
+        go.transform.SetParent(stage, false);
+        go.AddComponent<MeshFilter>().sharedMesh = rayMesh;
+        var r = go.AddComponent<MeshRenderer>();
+        var m = new Material(shader) { name = "Ray Fan" };
+        m.mainTexture = RayTexture();
+        m.SetColor("_Color", new Color(0.8f, 1.9f, 3f, 1f));
+        r.sharedMaterial = m;
+        r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        go.layer = HoloLayer;
+        UpdateRays(0f, false);
+    }
+
+    void UpdateRays(float time, bool glitching)
+    {
+        if (rayMesh == null) return;
+        for (int i = 0; i < rayBase.Length; i++)
+        {
+            float f = rayBase[i] * (0.55f + 0.45f * Mathf.PerlinNoise(time * 6f + raySeed[i], raySeed[i]));
+            if (glitching && ((int)(raySeed[i] * 10f + time * 30f) % 3 == 0)) f *= 0.2f;
+            var c = new Color(1f, 1f, 1f, f);
+            int o = i * 4;
+            rayColors[o] = rayColors[o + 1] = rayColors[o + 2] = rayColors[o + 3] = c;
+        }
+        rayMesh.colors = rayColors;
+    }
+
+    static Texture2D RayTexture()
+    {
+        const int W = 16, H = 128;
+        var tex = new Texture2D(W, H, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp };
+        var px = new Color[W * H];
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+            {
+                float u = x / (W - 1f) * 2f - 1f, v = y / (H - 1f);
+                float c = Mathf.Exp(-u * u * 6f) * (0.25f + 0.75f * Mathf.Pow(1f - v, 1.5f)) * Mathf.SmoothStep(0f, 1f, (1f - v) / 0.25f);
+                px[y * W + x] = new Color(c, c, c, 1f);
+            }
+        tex.SetPixels(px);
+        tex.Apply(true);
+        return tex;
+    }
 
     // open cone from the emitter up to the figure; vertex alpha = brightness multiplier
     static void Cone(Transform parent, string name, Material m, float y0, float r0, float r1, float y1, float k, float uOffset = 0f)
@@ -639,6 +722,7 @@ public class Tutorial : MonoBehaviour
         holo.SetFloat("_Glitch", glitch);
         if (holoImage != null)
             holoImage.anchoredPosition = on && band.w > 0f && Random.value < 0.35f ? new Vector2(Random.Range(-6f, 6f), Random.Range(-2f, 2f)) : Vector2.zero;
+        UpdateRays(Time.time, on);
         if (beamMat != null)
         {
             float flick = 0.85f + 0.15f * Mathf.PerlinNoise(Time.time * 7f, 0.5f) - (on ? Random.Range(0f, 0.4f) : 0f);
