@@ -22,7 +22,7 @@ public class EndScreen : MonoBehaviour
         {
             title.text = "GAME OVER";
             title.color = new Color(0.9f, 0.9f, 0.92f);
-            subtitle.text = $"Starfighter destroyed  ·  level {GameState.level + 1}: {lvl.name}";
+            subtitle.text = GameState.tutorial ? "Starfighter destroyed  ·  training" : $"Starfighter destroyed  ·  level {GameState.level + 1}: {lvl.name}";
             restartLabel.text = "TRY AGAIN";
         }
         stats.text =

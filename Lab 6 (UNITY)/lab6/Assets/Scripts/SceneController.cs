@@ -9,6 +9,14 @@ public class SceneController : MonoBehaviour
     public void StartGame()
     {
         GameState.level = Levels.Unlocked - 1;
+        GameState.tutorial = false;
+        SceneManager.LoadScene(1);
+    }
+
+    // flight school with the hologram instructor
+    public void StartTraining()
+    {
+        GameState.tutorial = true;
         SceneManager.LoadScene(1);
     }
 
@@ -22,6 +30,7 @@ public class SceneController : MonoBehaviour
     public void PlayLevel(int level)
     {
         GameState.level = level;
+        GameState.tutorial = false;
         SceneManager.LoadScene(1);
     }
 

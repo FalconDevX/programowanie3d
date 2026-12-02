@@ -32,6 +32,10 @@ public class Atmosphere : MonoBehaviour
     ParticleSystem dust;
     float dustBaseRate;
     int quality = -1;
+    float rayStrength;
+    Camera viewCam;
+    ParticleSystem mist;
+    static readonly int GodRaySun = Shader.PropertyToID("_GodRaySun"), GodRayColor = Shader.PropertyToID("_GodRayColor");
 
     // defaults of the render pipeline asset (restored when leaving ULTRA)
     static int baseMsaa = -1;
@@ -68,7 +72,8 @@ public class Atmosphere : MonoBehaviour
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.ExponentialSquared;
         RenderSettings.fogColor = Haze * tint * (warm ? 1f : 0.7f);
-        RenderSettings.fogDensity = level.fog > 0f ? level.fog : 0.0034f;
+        // a longer view distance thins the haze, so the extra rocks out there are actually visible
+        RenderSettings.fogDensity = (level.fog > 0f ? level.fog : 0.0034f) / Settings.ViewMultiplier;
 
         // ---- cool ambient: shadow sides stay readable but dark and blue-green
         RenderSettings.ambientMode = AmbientMode.Trilight;
@@ -115,6 +120,8 @@ public class Atmosphere : MonoBehaviour
             m.startColor = warm ? new Color(1f, 0.82f, 0.55f, 0.75f) : new Color(0.75f, 0.92f, 1f, 0.7f);
         }
 
+        viewCam = cam != null ? cam.GetComponent<Camera>() : null;
+        Mist();
         Settings.Changed += ApplyQuality;
         ApplyQuality();
     }
@@ -123,6 +130,7 @@ public class Atmosphere : MonoBehaviour
     {
         Settings.Changed -= ApplyQuality;
         SetPipeline(false);
+        Shader.SetGlobalVector(GodRaySun, Vector4.zero);
     }
 
     void ApplyQuality()
@@ -132,7 +140,9 @@ public class Atmosphere : MonoBehaviour
         quality = q;
         bool ultra = q >= 3;
 
-        int count = q >= 3 ? 18 : q == 2 ? 7 : 0;
+        // the old billboard shafts are replaced by screen-space light shafts (Shaders/GodRays, HIGH / ULTRA)
+        int count = 0;
+        rayStrength = q >= 3 ? 0.8f : q == 2 ? 0.6f : 0f;
         while (rays.Count < count && rayMat != null) { rays.Add(Shaft()); rayAlpha.Add(0f); }
         for (int i = 0; i < rays.Count; i++) rays[i].gameObject.SetActive(i < count);
         for (int i = 0; i < count; i++) Respawn(i, true);
@@ -178,6 +188,21 @@ public class Atmosphere : MonoBehaviour
             flare.rotation = Quaternion.LookRotation(flare.position - c, cam.up);
         }
 
+        // screen-space light shafts: the sun's place on screen, fading out as it leaves the view
+        if (viewCam != null)
+        {
+            Vector3 vp = viewCam.WorldToViewportPoint(c + SunDir * 1000f);
+            float onScreen = vp.z > 0f ? Mathf.Clamp01(1.6f - Mathf.Max(Mathf.Abs(vp.x - 0.5f), Mathf.Abs(vp.y - 0.5f)) * 2f) : 0f;
+            Shader.SetGlobalVector(GodRaySun, new Vector4(vp.x, vp.y, rayStrength * onScreen * (warm ? 1.4f : 1f), 0.975f));
+            Shader.SetGlobalColor(GodRayColor, warm ? new Color(1f, 0.78f, 0.5f) : new Color(0.75f, 0.92f, 1f));
+        }
+        if (mist != null)
+        {
+            var mt = mist.transform;
+            mt.position = c + cam.forward * 230f;
+            mt.rotation = Quaternion.LookRotation(cam.forward);
+        }
+
         Vector3 pp = player != null ? player.transform.position : c;
         for (int i = 0; i < rays.Count; i++)
         {
@@ -208,6 +233,62 @@ public class Atmosphere : MonoBehaviour
         float w = Random.Range(5f, 22f);
         rays[i].localScale = new Vector3(w, Random.Range(260f, 520f), 1f);
         rayAlpha[i] = Random.Range(0.05f, 0.14f);
+    }
+
+    // patches of thin mist drifting in the field: big soft puffs (depth-softened so they don't cut into rocks,
+    // fading out near the camera), tinted like the level's haze
+    void Mist()
+    {
+        var src = Resources.Load<Material>("Lab6_Dust");
+        if (src == null || cam == null) return;
+        var go = new GameObject("Mist");
+        go.transform.SetParent(transform, false);
+        go.transform.position = cam.position + cam.forward * 230f;
+        go.transform.rotation = Quaternion.LookRotation(cam.forward);
+        mist = go.AddComponent<ParticleSystem>();
+        mist.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        var main = mist.main;
+        main.simulationSpace = ParticleSystemSimulationSpace.World;
+        main.startLifetime = new ParticleSystem.MinMaxCurve(14f, 22f);
+        main.startSpeed = 0f;
+        main.startSize = new ParticleSystem.MinMaxCurve(45f, 140f);
+        main.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+        Color tint = warm ? new Color(0.75f, 0.58f, 0.38f) : new Color(0.55f, 0.75f, 0.82f);
+        main.startColor = new ParticleSystem.MinMaxGradient(new Color(tint.r, tint.g, tint.b, 0.05f), new Color(tint.r, tint.g, tint.b, 0.12f));
+        main.maxParticles = 140;
+        main.prewarm = false;
+        var em = mist.emission;
+        em.rateOverTime = 5f;
+        var sh = mist.shape;
+        sh.shapeType = ParticleSystemShapeType.Box;
+        sh.scale = new Vector3(520f, 300f, 340f);
+        var col = mist.colorOverLifetime;
+        col.enabled = true;
+        var g = new Gradient();
+        g.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                  new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.3f), new GradientAlphaKey(1f, 0.7f), new GradientAlphaKey(0f, 1f) });
+        col.color = g;
+        var rot = mist.rotationOverLifetime;
+        rot.enabled = true;
+        rot.z = new ParticleSystem.MinMaxCurve(-0.05f, 0.05f);
+        var r = go.GetComponent<ParticleSystemRenderer>();
+        var m = new Material(src) { name = "Mist" };
+        // soft particles (no hard lines where a puff meets a rock) and camera fade (no flat card in your face)
+        m.EnableKeyword("_SOFTPARTICLES_ON");
+        m.SetFloat("_SoftParticlesEnabled", 1f);
+        m.SetVector("_SoftParticleFadeParams", new Vector4(0f, 1f / 25f, 0f, 0f));
+        m.EnableKeyword("_FADING_ON");
+        m.SetFloat("_CameraFadingEnabled", 1f);
+        m.SetVector("_CameraFadeParams", new Vector4(8f, 1f / 60f, 0f, 0f));
+        r.material = m;
+        r.shadowCastingMode = ShadowCastingMode.Off;
+        r.receiveShadows = false;
+        r.maxParticleSize = 3f;
+        r.sortingFudge = 10f;
+        mist.Play();
+        // start with mist already scattered around
+        mist.Simulate(12f, true, true);
+        mist.Play();
     }
 
     // ---- pieces

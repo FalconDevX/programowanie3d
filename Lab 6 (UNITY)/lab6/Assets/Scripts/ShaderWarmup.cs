@@ -22,6 +22,28 @@ public class ShaderWarmup : MonoBehaviour
         Destroy(w.gameObject);
     }
 
+    // Short loading screen after a graphics setting changes (quality level / screen mode): the render pipeline
+    // asset, anti-aliasing and shadow maps are switched and the shaders recompiled behind it, so the hitch
+    // happens here and not later in a level. Shaders a level needs are still warmed up when the level loads.
+    public static void ApplyingSettings(Font font)
+    {
+        var w = new GameObject("Applying Settings").AddComponent<ShaderWarmup>();
+        DontDestroyOnLoad(w.gameObject);
+        w.BuildUi(font);
+        w.StartCoroutine(w.Applying());
+    }
+
+    IEnumerator Applying()
+    {
+        Progress(0.1f, "Applying graphics settings...");
+        // a few rendered frames with the new settings: pipeline switch, render targets, shader variants
+        for (int f = 0; f < 4; f++) { yield return null; Progress(0.1f + f * 0.2f, "Compiling shaders..."); }
+        Progress(1f, "Ready");
+        yield return new WaitForSecondsRealtime(0.35f);
+        yield return FadeOut();
+        Destroy(gameObject);
+    }
+
     void BuildUi(Font font)
     {
         var c = gameObject.AddComponent<Canvas>();

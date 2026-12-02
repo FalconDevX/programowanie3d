@@ -55,6 +55,7 @@ public class GameManager : MonoBehaviour
 
     // race from A (start, origin) to B (finish gate)
     Vector3 gatePos;
+    Transform gate;
     TunnelWall tunnelWall;
     float raceTime, startDist;
     const float GateRadius = 12f;
@@ -76,7 +77,7 @@ public class GameManager : MonoBehaviour
     {
         Time.timeScale = 1f;
         GameState.level = Mathf.Clamp(GameState.level, 0, Levels.All.Length - 1);
-        level = Levels.All[GameState.level];
+        level = GameState.tutorial ? Levels.Training : Levels.All[GameState.level];
         GameState.kills = 0;
         GameState.victory = false;
         cam = chaseCamera.GetComponent<Camera>();
@@ -120,16 +121,16 @@ public class GameManager : MonoBehaviour
         // teal haze, back-lit field, light shafts, sun glare (amount depends on the quality setting)
         Atmosphere.Create(level, sun, chaseCamera.transform, player, Effects.I != null ? Effects.I.particleMaterial : null);
         // level 1 is the training run: the flight officer's hologram explains the controls
-        if (GameState.level == 0) Tutorial.Create(this, player, canvasRect, distanceText.font);
+        if (GameState.tutorial) Tutorial.Create(this, player, field, canvasRect, distanceText.font);
 
         // finish gate - fixed in the middle of the asteroid field at the end of the route
-        Instantiate(finishGatePrefab, gatePos, Quaternion.identity);
+        gate = Instantiate(finishGatePrefab, gatePos, Quaternion.identity).transform;
         CreateGateMarker();
         CreateLeadMarker();
         CreateNitroBar();
         tunnelWall = TunnelWall.Create(player, field, Effects.I != null ? Effects.I.particleMaterial : null);
 
-        levelText.text = $"LEVEL {GameState.level + 1}/{Levels.All.Length}  ·  {level.name}";
+        levelText.text = GameState.tutorial ? "TRAINING  ·  FLIGHT SCHOOL" : $"LEVEL {GameState.level + 1}/{Levels.All.Length}  ·  {level.name}";
         ShowPanel(pausePanel, false);
         ShowPanel(completePanel, false);
         countdownText.text = "";
@@ -167,7 +168,7 @@ public class GameManager : MonoBehaviour
         // loading screen: compile shaders and upload every mesh / effect before the countdown starts
         yield return ShaderWarmup.Run(cam, field, player, distanceText.font);
         player.controlsEnabled = true;
-        messageText.text = level.name + "\n<size=30>Reach gate B as fast as you can  ·  W throttle  ·  S brake  ·  SHIFT afterburner  ·  Q missile</size>";
+        messageText.text = GameState.tutorial ? "FLIGHT SCHOOL\n<size=30>Listen to Lt. Voss in the bottom-right corner</size>" : level.name + "\n<size=30>Reach gate B as fast as you can  ·  W throttle  ·  S brake  ·  SHIFT afterburner  ·  Q missile</size>";
         for (int i = 3; i > 0; i--)
         {
             countdownText.text = i.ToString();
@@ -553,10 +554,34 @@ public class GameManager : MonoBehaviour
         messageText.text = "";
     }
 
+    // the tutorial moves gate B in front of the player once the lessons are over
+    public void MoveGate(Vector3 pos)
+    {
+        gatePos = pos;
+        startDist = Mathf.Max(50f, (pos - player.transform.position).magnitude);
+        if (gate != null) gate.position = pos;
+        field.SetGate(pos);
+    }
+
     void Complete()
     {
         State = GameStateKind.Completed;
         player.controlsEnabled = false;
+        if (GameState.tutorial)
+        {
+            GameState.victory = false;
+            PlayerPrefs.SetInt("tutorial_done", 1);
+            if (SoundManager.I) SoundManager.Play(SoundManager.I.levelComplete, 0.9f);
+            completeTitle.text = "TRAINING COMPLETE";
+            completeStats.text = $"Time  <b>{Levels.FormatTime(raceTime)}</b>   ·   targets destroyed  <b>{GameState.kills}</b>\n" +
+                                 "You're cleared for combat, pilot.\nNext:  <b>" + Levels.All[0].name + "</b>";
+            nextButtonText.text = "LEVEL 1";
+            field.ClearAll();
+            field.TunnelEnabled = false;
+            if (tunnelWall) Destroy(tunnelWall.gameObject);
+            StartCoroutine(Hyperspace());
+            return;
+        }
         int bonus = 500 + 250 * player.shields + 100 * player.torpedoes;
         bonusPoints += bonus;
         GameState.score = Score;
@@ -688,6 +713,7 @@ public class GameManager : MonoBehaviour
     public void Next()
     {
         if (GameState.victory) { SceneManager.LoadScene(3); return; }
+        if (GameState.tutorial) { GameState.tutorial = false; GameState.level = 0; SceneManager.LoadScene(1); return; }
         GameState.level++;
         SceneManager.LoadScene(1);
     }

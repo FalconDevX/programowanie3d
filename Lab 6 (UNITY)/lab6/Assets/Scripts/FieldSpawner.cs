@@ -15,14 +15,16 @@ public class FieldSpawner : MonoBehaviour
 
     const float CellSize = 60f;
     // the populated region is a sphere pushed ahead of the ship: ~520 m in front, ~180 m behind
-    const float SpawnRadius = 350f;
-    const float LookAhead = 170f;
-    const float DespawnRadius = 400f;   // measured from the same forward-shifted centre
+    // scaled by the "Asteroid view distance" setting (SHORT 0.7x ... MAX 2.1x)
+    static float SpawnRadius => 350f * Settings.ViewMultiplier;
+    static float LookAhead => 170f * Settings.ViewMultiplier;
+    static float DespawnRadius => SpawnRadius + 50f;   // measured from the same forward-shifted centre
     const float DetailRadius = 200f;    // small rocks only exist this close to the ship (invisible further away)
     const float SmallRock = 2.5f;
+    const float RockScale = 1.4f;       // all field rocks are this much bigger than the level's radii
     const float StartClear = 40f;       // empty bubble around point A
     const float GateClear = 32f;        // empty bubble around the finish gate B
-    public const float ViewDistance = SpawnRadius;
+    public static float ViewDistance => SpawnRadius;
 
     // The ship flies inside an invisible tube along +Z from A to B; the rocks outside it are just scenery.
     // Near the finish the tube narrows into a funnel that leads straight into gate B.
@@ -188,7 +190,7 @@ public class FieldSpawner : MonoBehaviour
         cells[c] = list;
         if (near) detailed.Add(c);
         LoadRocks(c, list, smallOnly: false, includeSmall: near);
-        LoadPickups(c, list);
+        if (level.density > 0f) LoadPickups(c, list);   // the training sector has none - the tutorial places them
     }
 
     // Deterministic: the same cell always yields the same rocks. Small rocks can be added later (smallOnly).
@@ -229,6 +231,7 @@ public class FieldSpawner : MonoBehaviour
             float r = t < 0.40f ? Mathf.Lerp(level.minRadius, level.maxRadius, R() * R())
                     : t < 0.85f ? Mathf.Lerp(level.maxRadius, level.maxRadius * 2.4f, R())
                     : Mathf.Lerp(6f, 12f, R());
+            r *= RockScale;
             Vector3 p = RandomPoint();
             if (Blocked(p, r)) continue;
             if (giantR > 0f && (p - giantPos).magnitude < giantR + r + 1f) continue;
@@ -319,6 +322,37 @@ public class FieldSpawner : MonoBehaviour
     {
         if (ids.TryGetValue(go, out long id)) { removed.Add(id); ids.Remove(go); }
     }
+
+    // ---- placed by the tutorial (not part of the streamed cells, so they stay until destroyed / collected)
+
+    public Asteroid SpawnRock(Vector3 pos, float r)
+    {
+        var go = Instantiate(asteroidPrefabs[Random.Range(0, asteroidPrefabs.Length)], pos, Random.rotation, transform);
+        var a = go.GetComponent<Asteroid>();
+        a.Init(r, false);
+        asteroids.Add(a);
+        return a;
+    }
+
+    public Pickup SpawnPickup(Vector3 pos, bool shield)
+    {
+        var go = Instantiate(shield ? shieldPrefab : crystalPrefab, pos, Quaternion.identity, transform);
+        var p = go.GetComponent<Pickup>();
+        p.shield = shield;
+        pickups.Add(p);
+        return p;
+    }
+
+    public EnemyFighter SpawnEnemy(Vector3 pos, Vector3 velocity, bool chase)
+    {
+        var go = Instantiate(enemyPrefab, pos, Quaternion.identity, transform);
+        var e = go.GetComponent<EnemyFighter>();
+        e.Init(velocity, chase);
+        enemies.Add(e);
+        return e;
+    }
+
+    public void SetGate(Vector3 pos) => gatePos = pos;
 
     // enemies come at you from ahead, wherever you are heading
     void SpawnEnemies()
@@ -555,9 +589,8 @@ public class FieldSpawner : MonoBehaviour
                 if ((c - pts[i]).sqrMagnitude < r * r)
                 {
                     game.PlayerCollided(c);
-                    // small rocks shatter on impact, big ones survive and push the ship away
-                    if (a.radius < 6f) DestroyAsteroid(a, false);
-                    else player.Bounce(c, a.radius);
+                    // the ship ploughs through: the rock breaks apart, the hit only costs a shield (no bounce, no stop)
+                    DestroyAsteroid(a, false);
                     break;
                 }
             }

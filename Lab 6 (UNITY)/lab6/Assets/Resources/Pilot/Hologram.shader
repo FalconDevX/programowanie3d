@@ -11,6 +11,8 @@ Shader "Lab6/Hologram"
         _Lines ("Scanline density", Float) = 1300
         _Flicker ("Flicker", Range(0, 1)) = 1
         _Glitch ("Glitch", Range(0, 1)) = 0
+        _Band ("Glitch band (y, half height, x shift, strength)", Vector) = (0, 0, 0, 0)
+        _Band2 ("Second glitch band", Vector) = (0, 0, 0, 0)
     }
     SubShader
     {
@@ -30,6 +32,7 @@ Shader "Lab6/Hologram"
                 float4 _MainTex_ST;
                 float4 _Color;
                 float _Rim, _Lines, _Flicker, _Glitch;
+                float4 _Band, _Band2;
             CBUFFER_END
 
             struct A { float4 pos : POSITION; float3 n : NORMAL; float2 uv : TEXCOORD0; };
@@ -45,6 +48,10 @@ Shader "Lab6/Hologram"
                 float band = floor(p.y * 60 + floor(_Time.y * 14) * 7.3);
                 float jump = step(0.93, hash(band)) * (hash(band + 3.1) - 0.5) * 0.02 * _Glitch;
                 p.x += jump;
+                // signal break-up: whole horizontal slices of the figure shift sideways for a moment
+                float inA = step(abs(p.y - _Band.x), _Band.y) * _Band.w;
+                float inB = step(abs(p.y - _Band2.x), _Band2.y) * _Band2.w;
+                p.x += inA * _Band.z + inB * _Band2.z;
                 o.w = TransformObjectToWorld(p);
                 o.pos = TransformWorldToHClip(o.w);
                 o.n = TransformObjectToWorldNormal(a.n);
@@ -69,6 +76,14 @@ Shader "Lab6/Hologram"
                 float flick = lerp(1, 0.86 + 0.14 * sin(_Time.y * 63) * sin(_Time.y * 17.3), _Flicker);
                 float b = (base * lines * sweep + fres * 1.4) * flick;
                 float3 c = _Color.rgb * b;
+
+                // inside a glitch band: torn bright / dark lines
+                float inA = step(abs(i.oy - _Band.x), _Band.y) * _Band.w;
+                float inB = step(abs(i.oy - _Band2.x), _Band2.y) * _Band2.w;
+                float g = max(inA, inB);
+                float tear = hash(floor(i.oy * 900) + floor(_Time.y * 40));
+                b *= lerp(1, tear > 0.5 ? 2.2 : 0.15, g);
+                c = _Color.rgb * b + float3(0.3, 0.6, 1.0) * g * step(0.85, tear) * 0.8;
                 float a = saturate(b * 0.9);
                 return float4(c, a);
             }

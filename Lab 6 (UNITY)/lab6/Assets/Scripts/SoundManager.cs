@@ -6,6 +6,7 @@ public class SoundManager : MonoBehaviour
     public static SoundManager I { get; private set; }
 
     public AudioClip music, laser, torpedo, explosion, hit, click, hover, pickup, levelComplete, countdown, go, flyby;
+    public AudioClip menuMusic;              // main menu theme (the game scenes keep "music")
     public AudioClip[] asteroidExplosions;   // a rock breaking up - one picked at random (never the same twice in a row)
     int lastRock = -1;
 
@@ -62,7 +63,8 @@ public class SoundManager : MonoBehaviour
 
         Settings.Changed += Refresh;
         Refresh();
-        musicSource.Play();
+        PlayMusicFor(UnityEngine.SceneManagement.SceneManager.GetActiveScene().buildIndex);
+        UnityEngine.SceneManagement.SceneManager.activeSceneChanged += (_, s) => PlayMusicFor(s.buildIndex);
     }
 
     void OnDestroy()
@@ -73,6 +75,16 @@ public class SoundManager : MonoBehaviour
     void Refresh()
     {
         if (musicSource != null) musicSource.volume = Settings.MusicVolume * 0.55f;
+    }
+
+    // the menu (scene 0) has its own theme, every other scene the game music; switching only when it changes
+    void PlayMusicFor(int scene)
+    {
+        if (musicSource == null) return;
+        var clip = scene == 0 && menuMusic != null ? menuMusic : music;
+        if (musicSource.clip == clip && musicSource.isPlaying) return;
+        musicSource.clip = clip;
+        musicSource.Play();
     }
 
     public static void Play(AudioClip c, float volume = 1f, float pitch = 1f)

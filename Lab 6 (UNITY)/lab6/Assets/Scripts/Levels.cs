@@ -53,6 +53,15 @@ public static class Levels
             sunDir = new Vector3(-0.62f, 0.14f, 1f), fog = 0.0011f },
     };
 
+    // flight school (menu > TRAINING): an empty sector - the tutorial puts every rock, crystal and fighter
+    // in front of the player itself, one step at a time
+    public static readonly LevelDefinition Training = new LevelDefinition
+    {
+        name = "TRAINING", description = "Flight school with Lt. Nara Voss.",
+        length = 100000, speed = 30, density = 0, minRadius = 1f, maxRadius = 3f, enemySpeed = 30,
+        sky = 0, skyRotation = 60, sunColor = new Color(1f, 0.95f, 0.88f), planet = 3, planetOffset = new Vector3(700f, -200f, 1500f),
+    };
+
     public static int Unlocked
     {
         get => Mathf.Clamp(PlayerPrefs.GetInt("unlocked", 1), 1, All.Length);
@@ -88,6 +97,7 @@ public static class Levels
 public static class GameState
 {
     public static int level;          // index 0..5
+    public static bool tutorial;      // flying the training mission instead of a level
     public static int score;
     public static int kills;
     public static float time;         // race time of the last flight (0 = not finished)

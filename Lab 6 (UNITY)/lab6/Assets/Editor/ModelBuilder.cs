@@ -99,6 +99,77 @@ public static class ModelBuilder
         return m;
     }
 
+    // engine exhaust: a stream of small, short-lived soft puffs pushed straight back out of the nozzle, each with
+    // its own size, spin and brightness - an irregular, flickering flame instead of a clean geometric cone
+    static ParticleSystem Exhaust(string name, Transform parent, Vector3 pos, float nozzle, Material mat)
+    {
+        var go = new GameObject(name);
+        go.transform.SetParent(parent, false);
+        go.transform.localPosition = pos;
+        go.transform.localRotation = Quaternion.LookRotation(Vector3.back);
+        var ps = go.AddComponent<ParticleSystem>();
+        ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        var main = ps.main;
+        // world space + most of the ship's own velocity inherited: the flame follows the ship, but in a turn the
+        // older puffs keep their old heading for a moment, so the exhaust bends and trails behind the manoeuvre
+        main.simulationSpace = ParticleSystemSimulationSpace.World;
+        main.emitterVelocityMode = ParticleSystemEmitterVelocityMode.Transform;
+        main.startLifetime = new ParticleSystem.MinMaxCurve(0.05f, 0.16f);
+        main.startSpeed = new ParticleSystem.MinMaxCurve(2f, 7f);
+        main.startSize = new ParticleSystem.MinMaxCurve(nozzle * 0.5f, nozzle * 1.7f);
+        main.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+        main.startColor = new ParticleSystem.MinMaxGradient(new Color(1f, 0.75f, 0.65f, 0.9f), new Color(1f, 0.45f, 0.3f, 0.6f));
+        main.maxParticles = 90;
+        main.playOnAwake = true;
+        main.scalingMode = ParticleSystemScalingMode.Hierarchy;
+        var em = ps.emission;
+        em.rateOverTime = 220f;
+        var sh = ps.shape;
+        sh.shapeType = ParticleSystemShapeType.Cone;
+        sh.angle = 9f;
+        sh.radius = nozzle * 0.3f;
+        var size = ps.sizeOverLifetime;
+        size.enabled = true;
+        size.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(new Keyframe(0f, 0.8f), new Keyframe(0.3f, 1f), new Keyframe(1f, 0.3f)));
+        var col = ps.colorOverLifetime;
+        col.enabled = true;
+        var g = new Gradient();
+        g.SetKeys(new[] { new GradientColorKey(new Color(1f, 0.9f, 0.85f), 0f), new GradientColorKey(new Color(1f, 0.45f, 0.25f), 0.45f), new GradientColorKey(new Color(0.8f, 0.2f, 0.12f), 1f) },
+                  new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(0.6f, 0.5f), new GradientAlphaKey(0f, 1f) });
+        col.color = g;
+        var inherit = ps.inheritVelocity;
+        inherit.enabled = true;
+        inherit.mode = ParticleSystemInheritVelocityMode.Initial;
+        inherit.curveMultiplier = 0.88f;
+        var noise = ps.noise;
+        noise.enabled = true;
+        noise.strength = 0.8f;
+        noise.frequency = 4f;
+        noise.scrollSpeed = 3f;
+        noise.octaveCount = 2;
+        var spin = ps.rotationOverLifetime;
+        spin.enabled = true;
+        spin.z = new ParticleSystem.MinMaxCurve(-6f, 6f);
+        var r = go.GetComponent<ParticleSystemRenderer>();
+        r.sharedMaterial = mat;
+        r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        r.receiveShadows = false;
+        return ps;
+    }
+
+    // effect sprite: clamped, no compression artefacts in the glow
+    static Texture2D FxTex(string path)
+    {
+        var ti = (TextureImporter)AssetImporter.GetAtPath(path);
+        if (ti != null && (ti.wrapMode != TextureWrapMode.Clamp || ti.textureCompression != TextureImporterCompression.Uncompressed))
+        {
+            ti.wrapMode = TextureWrapMode.Clamp;
+            ti.textureCompression = TextureImporterCompression.Uncompressed;
+            ti.SaveAndReimport();
+        }
+        return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+    }
+
     static Mesh SaveMesh(Mesh mesh, string name)
     {
         string path = $"{ModelDir}/{name}.asset";
@@ -210,7 +281,6 @@ public static class ModelBuilder
 
     static GameObject PlayerShip()
     {
-        var engineGlow = Glow("Player_EngineGlow", new Color(5f, 1.4f, 0.8f), Texture("Assets/Art/UI/Spark.png"));
         var trailMat = Glow("Player_Trail", new Color(2.5f, 0.8f, 0.5f));
         var sphere = BuiltIn(PrimitiveType.Sphere);
 
@@ -221,15 +291,44 @@ public static class ModelBuilder
         var b = WorldBounds(visual.gameObject);
         float w = b.size.x, h = b.size.y, L = b.size.z, zMin = -L / 2f;
 
-        // engines: four nozzles at the back of the wings
+        // engines: the four nozzle faces measured on the model (rear end, x = +-12.6 % of the span,
+        // y = +-29.4 % of the height, nozzle radius ~1.9 % of the length). Each one: a glowing nozzle disc
+        // (white-hot centre, pink-orange body), a soft halo and a short exhaust plume (two crossed quads).
+        var quad = BuiltIn(PrimitiveType.Quad);
+        var coreMat = Glow("Player_EngineCore", new Color(5f, 2.6f, 2.1f), FxTex("Assets/Art/FX/EngineNozzle.png"));
+        var haloMat = Glow("Player_EngineHalo", new Color(1.6f, 0.55f, 0.32f), FxTex("Assets/Art/FX/EngineHalo.png"));
+        var exhaustMat = Glow("Player_EngineExhaust", new Color(1.4f, 0.5f, 0.3f), FxTex("Assets/Art/FX/EngineHalo.png"));
+        var exhausts = new List<ParticleSystem>();
+        float nozzle = 0.019f * L * 2f;
         var trails = new List<TrailRenderer>();
+        var cores = new List<Renderer>();
+        var halos = new List<Renderer>();
         foreach (int sx in new[] { 1, -1 })
             foreach (int sy in new[] { 1, -1 })
             {
-                var g = Part($"EngineGlow {(sx > 0 ? "R" : "L")}{(sy > 0 ? "U" : "D")}", visual, sphere, engineGlow,
-                             new Vector3(sx * 0.14f * w, sy * 0.2f * h, zMin + 0.02f * L), Vector3.zero, new Vector3(0.36f, 0.36f, 0.16f));
-                trails.Add(Trail(g, trailMat, 0.07f, 0.15f, Color.white, new Color(1f, 0.4f, 0.2f)));
+                string id = $"{(sx > 0 ? "R" : "L")}{(sy > 0 ? "U" : "D")}";
+                var e = new Vector3(sx * 0.126f * w, sy * 0.294f * h, zMin);
+                var core = Part("EngineCore " + id, visual, quad, coreMat, e + new Vector3(0f, 0f, -0.01f), Vector3.zero, Vector3.one * nozzle * 0.95f);
+                cores.Add(core.GetComponent<Renderer>());
+                var halo = Part("EngineHalo " + id, visual, quad, haloMat, e + new Vector3(0f, 0f, -0.05f), Vector3.zero, Vector3.one * nozzle * 3.6f);
+                halos.Add(halo.GetComponent<Renderer>());
+                exhausts.Add(Exhaust("EngineExhaust " + id, visual, e + new Vector3(0f, 0f, -0.02f), nozzle, exhaustMat));
+                trails.Add(Trail(core, trailMat, 0.07f, 0.1f, Color.white, new Color(1f, 0.4f, 0.2f)));
             }
+        var fx = visual.gameObject.AddComponent<EngineFX>();
+        fx.cores = cores.ToArray();
+        fx.halos = halos.ToArray();
+        fx.exhaust = exhausts.ToArray();
+        var lightGo = new GameObject("Engine Light");
+        lightGo.transform.SetParent(visual, false);
+        lightGo.transform.localPosition = new Vector3(0f, 0f, zMin - 0.6f);
+        var el = lightGo.AddComponent<Light>();
+        el.type = LightType.Point;
+        el.color = new Color(1f, 0.55f, 0.35f);
+        el.range = 5f;
+        el.intensity = 1.6f;
+        el.shadows = LightShadows.None;
+        fx.engineLight = el;
 
         // cannon muzzles at the wing tips
         var cannons = new Transform[4];
@@ -391,10 +490,21 @@ public static class ModelBuilder
 
     static GameObject Laser()
     {
+        // A soft bolt instead of glowing boxes: three crossed quads around the flight axis (it looks round from
+        // any angle) with a texture that is brightest along the centre line, falls off smoothly to the sides and
+        // fades out at both ends - short at the nose, long at the tail. A thin, nearly white-hot core inside
+        // a wider red glow; Bloom does the rest.
         var root = new GameObject("Laser");
-        var cube = BuiltIn(PrimitiveType.Cube);
-        Part("Beam", root.transform, cube, Glow("Laser", new Color(8f, 0.7f, 0.5f)), Vector3.zero, Vector3.zero, new Vector3(0.09f, 0.09f, 3f));
-        Part("Halo", root.transform, cube, Glow("LaserHalo", new Color(1.2f, 0.12f, 0.08f)), Vector3.zero, Vector3.zero, new Vector3(0.3f, 0.3f, 3.6f));
+        var quad = BuiltIn(PrimitiveType.Quad);
+        var bolt = FxTex("Assets/Art/FX/LaserBolt.png");
+        var core = Glow("Laser", new Color(10f, 2.2f, 1.8f), bolt);
+        var halo = Glow("LaserHalo", new Color(2.2f, 0.16f, 0.1f), bolt);
+        for (int i = 0; i < 3; i++)
+        {
+            var rot = (Quaternion.Euler(0f, 0f, i * 60f) * Quaternion.Euler(90f, 0f, 0f)).eulerAngles;   // quad's +Y = flight direction
+            Part("Beam", root.transform, quad, core, Vector3.zero, rot, new Vector3(0.16f, 3.2f, 1f));
+            Part("Halo", root.transform, quad, halo, new Vector3(0f, 0f, -0.2f), rot, new Vector3(0.75f, 4.2f, 1f));
+        }
         return SavePrefab(root, "Laser");
     }
 

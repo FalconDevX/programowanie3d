@@ -4,7 +4,7 @@ using UnityEditor.SceneManagement;
 
 // If a "lab6_play.flag" file exists in the project folder, the editor stops Play mode (if running),
 // opens the Menu scene and starts the game (the flag is deleted right away). A level number in the flag
-// (e.g. "6") starts that level directly.
+// (e.g. "6") starts that level directly, "t" the training mission.
 [InitializeOnLoad]
 static class AutoPlay
 {
@@ -29,9 +29,11 @@ static class AutoPlay
         if (want > 0 && EditorApplication.isPlaying)
         {
             SessionState.SetInt("lab6play.level", 0);
-            if (GameState.level != want - 1)
+            bool training = want == 99;
+            if (training || GameState.level != want - 1)
             {
-                GameState.level = want - 1;
+                GameState.tutorial = training;
+                if (!training) GameState.level = want - 1;
                 UnityEngine.SceneManagement.SceneManager.LoadScene(1);
             }
         }
@@ -46,7 +48,9 @@ static class AutoPlay
         }
         if (EditorApplication.isPlayingOrWillChangePlaymode) return;
         // the flag may hold a level number (1..) - then that level starts straight away, without the menu
-        int.TryParse(File.ReadAllText(Flag).Trim(), out int level);
+        string arg = File.ReadAllText(Flag).Trim().ToLowerInvariant();
+        int.TryParse(arg, out int level);
+        if (arg == "t") level = 99;   // "t" = the training mission
         File.Delete(Flag);
         EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo();
         SessionState.SetInt("lab6play.level", level);   // survives the domain reload of entering Play mode

@@ -6,6 +6,12 @@ public static class Settings
     public static event System.Action Changed;
 
     public static readonly string[] QualityNames = { "LOW", "MEDIUM", "HIGH", "ULTRA" };
+    // how far out the asteroid field is built around the ship (MAX shows almost the whole field - heavy)
+    public static readonly string[] ViewNames = { "SHORT", "NORMAL", "FAR", "MAX" };
+    public static readonly float[] ViewScale = { 0.7f, 1f, 1.45f, 2.1f };
+    public static int ViewDistance { get => Mathf.Clamp(PlayerPrefs.GetInt("set_view", 1), 0, ViewNames.Length - 1); set { PlayerPrefs.SetInt("set_view", Mathf.Clamp(value, 0, ViewNames.Length - 1)); cachedView = -1; Apply(); } }
+    static int cachedView = -1;   // read every frame by the field streaming - no PlayerPrefs lookups there
+    public static float ViewMultiplier { get { if (cachedView < 0) cachedView = ViewDistance; return ViewScale[cachedView]; } }
 
     public static float MasterVolume { get => PlayerPrefs.GetFloat("set_master", 0.8f); set => SetFloat("set_master", value); }
     public static float MusicVolume { get => PlayerPrefs.GetFloat("set_music", 0.6f); set => SetFloat("set_music", value); }
@@ -26,8 +32,9 @@ public static class Settings
 
     public static void ResetDefaults()
     {
-        foreach (var k in new[] { "set_master", "set_music", "set_sfx", "set_sensitivity", "set_quality", "set_invert_y", "set_fps", "set_cockpit" })
+        foreach (var k in new[] { "set_master", "set_music", "set_sfx", "set_sensitivity", "set_quality", "set_invert_y", "set_fps", "set_cockpit", "set_view" })
             PlayerPrefs.DeleteKey(k);
+        cachedView = -1;
         Fullscreen = false;
     }
 

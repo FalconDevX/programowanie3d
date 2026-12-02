@@ -38,7 +38,7 @@ public static class ProjectBuilder
     static readonly Color Gold = new Color(1f, 0.8f, 0.12f);
     static Sprite sFrame, sEmblem;
     static readonly Color Danger = new Color(1f, 0.4f, 0.32f);
-    static readonly Color PanelColor = new Color(0.015f, 0.018f, 0.025f, 0.9f);
+    static readonly Color PanelColor = new Color(0.012f, 0.014f, 0.02f, 0.97f);
 
     // ------------------------------------------------------------------ entry points
 
@@ -54,7 +54,7 @@ public static class ProjectBuilder
         GameOverScene();
 
         EditorBuildSettings.scenes = System.Array.ConvertAll(Scenes, s => new EditorBuildSettingsScene(s, true));
-        PlayerSettings.productName = "X-Wing Runner";
+        PlayerSettings.productName = "Star Wars: Wings of Republic";
         PlayerSettings.companyName = "WIMIiP";
         PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
         PlayerSettings.defaultScreenWidth = 1600;
@@ -294,7 +294,7 @@ public static class ProjectBuilder
     {
         var d = new GameObject("SoundManager").AddComponent<SoundManager>();
         AudioClip C(string n) => AssetDatabase.LoadAssetAtPath<AudioClip>($"Assets/Audio/{n}.wav");
-        d.music = C("Music"); d.laser = C("Laser"); d.torpedo = C("Torpedo"); d.explosion = C("Explosion"); d.asteroidExplosions = new[] { C("AsteroidExplosion1"), C("AsteroidExplosion2"), C("AsteroidExplosion3"), C("AsteroidExplosion4") }; d.hit = C("Hit");
+        d.music = C("Music"); d.menuMusic = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Audio/MenuTheme.mp3"); d.laser = C("Laser"); d.torpedo = C("Torpedo"); d.explosion = C("Explosion"); d.asteroidExplosions = new[] { C("AsteroidExplosion1"), C("AsteroidExplosion2"), C("AsteroidExplosion3"), C("AsteroidExplosion4") }; d.hit = C("Hit");
         d.click = C("Click"); d.hover = C("Hover"); d.pickup = C("Pickup"); d.levelComplete = C("LevelComplete");
         d.countdown = C("Countdown"); d.go = C("Go"); d.flyby = C("Flyby");
     }
@@ -570,28 +570,32 @@ public static class ProjectBuilder
         var sc = Controller();
         var menu = c.gameObject.AddComponent<MainMenu>();
 
-        // title (top centre): small "X-WING" between two gold lines, big "RUNNER", lines under it split by the emblem
+        // title (top centre): small "STAR WARS" between two gold lines, big "WINGS OF REPUBLIC", lines under it split
+        // by the emblem (a Republic-style crest with an X-wing in the middle)
         var title = Anchor(Element("Title Block", c.transform, new Vector2(0, -60), new Vector2(1100, 330)), new Vector2(0.5f, 1f));
-        Label(title, "Title Top", "X-WING", 64, Gold, new Vector2(0, 112), new Vector2(400, 80), TextAnchor.MiddleCenter, true).font = fontBold;
-        Img(title, "Line TL", null, new Vector2(-355, 108), new Vector2(330, 7), Gold);
-        Img(title, "Line TR", null, new Vector2(355, 108), new Vector2(330, 7), Gold);
-        Label(title, "Title", "RUNNER", 168, Gold, new Vector2(0, 8), new Vector2(1100, 170), TextAnchor.MiddleCenter, true).font = fontBold;
-        Img(title, "Line BL", null, new Vector2(-300, -92), new Vector2(440, 7), Gold);
-        Img(title, "Line BR", null, new Vector2(300, -92), new Vector2(440, 7), Gold);
-        Img(title, "Emblem", sEmblem, new Vector2(0, -100), new Vector2(118, 118), Gold);
+        // "STAR WARS" in Star Jedi (Boba Fonts, freeware) - the film logo look
+        Label(title, "Title Top", "STAR WARS", 64, Gold, new Vector2(0, 112), new Vector2(560, 90), TextAnchor.MiddleCenter, true).font =
+            AssetDatabase.LoadAssetAtPath<Font>("Assets/Fonts/Starjedi.ttf") ?? fontBold;
+        Img(title, "Line TL", null, new Vector2(-415, 108), new Vector2(290, 7), Gold);
+        Img(title, "Line TR", null, new Vector2(415, 108), new Vector2(290, 7), Gold);
+        Label(title, "Title", "WINGS OF REPUBLIC", 128, Gold, new Vector2(0, 8), new Vector2(1100, 170), TextAnchor.MiddleCenter, true).font = fontBold;
+        Img(title, "Line BL", null, new Vector2(-310, -122), new Vector2(420, 7), Gold);
+        Img(title, "Line BR", null, new Vector2(310, -122), new Vector2(420, 7), Gold);
+        Img(title, "Emblem", sEmblem, new Vector2(0, -130), new Vector2(160, 160), Gold);
 
         // menu items - centred column, the selected / hovered one in a gold frame
-        var col = Anchor(Element("Menu Items", c.transform, new Vector2(0, -170), new Vector2(460, 420)), new Vector2(0.5f, 0.5f));
+        var col = Anchor(Element("Menu Items", c.transform, new Vector2(0, -225), new Vector2(460, 420)), new Vector2(0.5f, 0.5f));
         Vector2 size = new Vector2(440, 64);
-        float y0 = 150f, step = 70f;
+        float y0 = 170f, step = 64f;
         var play = MenuButton(col, "PLAY", new Vector2(0, y0), size, sc.StartGame);
         menu.playLabel = play.transform.Find("Content/Text").GetComponent<Text>();
-        var lv = MenuButton(col, "LEVELS", new Vector2(0, y0 - step), size, null);
+        MenuButton(col, "TRAINING", new Vector2(0, y0 - step), size, sc.StartTraining);
+        var lv = MenuButton(col, "LEVELS", new Vector2(0, y0 - 2 * step), size, null);
         UnityEventTools.AddIntPersistentListener(lv.onClick, menu.TogglePanel, 0);
-        var st = MenuButton(col, "SETTINGS", new Vector2(0, y0 - 2 * step), size, null);
+        var st = MenuButton(col, "SETTINGS", new Vector2(0, y0 - 3 * step), size, null);
         UnityEventTools.AddIntPersistentListener(st.onClick, menu.TogglePanel, 1);
-        MenuButton(col, "INSTRUCTIONS", new Vector2(0, y0 - 3 * step), size, sc.GoToInstructions);
-        MenuButton(col, "QUIT", new Vector2(0, y0 - 4 * step), size, sc.Quit);
+        MenuButton(col, "INSTRUCTIONS", new Vector2(0, y0 - 4 * step), size, sc.GoToInstructions);
+        MenuButton(col, "QUIT", new Vector2(0, y0 - 5 * step), size, sc.Quit);
 
         Label(Anchor(Element("Version", c.transform, new Vector2(-60, 40), new Vector2(400, 40)), new Vector2(1f, 0f)),
               "Text", "v2.0", 22, Dim, new Vector2(200, 20), new Vector2(400, 40), TextAnchor.MiddleRight);
@@ -634,7 +638,7 @@ public static class ProjectBuilder
         // ---- settings panel
         var sp = Panel(c.transform, "Panel Settings", new Vector2(0, -20), new Vector2(1100, 760), "SETTINGS");
         var u = sp.gameObject.AddComponent<SettingsPanel>();
-        float ry = 230f, dy = -58f;
+        float ry = 236f, dy = -54f;
         (u.master, u.masterValue) = SliderRow(sp.transform, "Master volume", ry, 0f, 1f); ry += dy;
         (u.music, u.musicValue) = SliderRow(sp.transform, "Music", ry, 0f, 1f); ry += dy;
         (u.sfx, u.sfxValue) = SliderRow(sp.transform, "Sound effects", ry, 0f, 1f); ry += dy;
@@ -643,6 +647,11 @@ public static class ProjectBuilder
         TextButton(sp.transform, "<", new Vector2(-15f, ry), new Vector2(60f, 50f), 34, u.QualityPrev, TextAnchor.MiddleCenter);
         u.qualityText = Label(sp.transform, "Quality", "HIGH", 30, TextColor, new Vector2(150f, ry), new Vector2(200f, 50f), TextAnchor.MiddleCenter, true);
         TextButton(sp.transform, ">", new Vector2(315f, ry), new Vector2(60f, 50f), 34, u.QualityNext, TextAnchor.MiddleCenter);
+        ry += dy;
+        Label(sp.transform, "Label View", "Asteroid view distance", 30, TextColor, new Vector2(-250f, ry), new Vector2(420f, 50f));
+        TextButton(sp.transform, "<", new Vector2(-15f, ry), new Vector2(60f, 50f), 34, u.ViewPrev, TextAnchor.MiddleCenter);
+        u.viewText = Label(sp.transform, "View", "NORMAL", 30, TextColor, new Vector2(150f, ry), new Vector2(200f, 50f), TextAnchor.MiddleCenter, true);
+        TextButton(sp.transform, ">", new Vector2(315f, ry), new Vector2(60f, 50f), 34, u.ViewNext, TextAnchor.MiddleCenter);
         ry += dy;
         u.fullscreen = ToggleRow(sp.transform, "Fullscreen", ry); ry += dy;
         u.cockpit = ToggleRow(sp.transform, "Cockpit view  (V)", ry); ry += dy;

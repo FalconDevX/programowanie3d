@@ -4,14 +4,16 @@ using UnityEngine.InputSystem;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.UI;
 
-// Tutorial on level 1: a blue hologram of the squadron's flight officer in the bottom-right corner talks the
-// player through the controls, one step at a time (each step waits until the player has tried it, or times out).
+// Training mission (menu > TRAINING): a blue hologram of the squadron's flight officer in the bottom-right corner
+// talks the player through the controls. The sector is empty - every practice rock, crystal, drone and finally
+// gate B is put in front of the player only AFTER she has explained it, and the next lesson starts only once the
+// player has done what she asked (missed targets are sent again).
 // The hologram is a scanned pilot bust with blend shapes (JawOpen, Smile, BrowsUp, BrowsDown) rendered by its
 // own camera into a render texture. The jaw follows the voice clip's loudness (Resources/Tutorial/tut_01..);
 // without a clip the mouth is animated from the subtitle text, syllable by syllable. TAB skips the tutorial.
 public class Tutorial : MonoBehaviour
 {
-    enum Need { None, Steer, Throttle, Fire, Torpedo, Nitro }
+    enum Need { None, Steer, Throttle, Rocks, Torpedo, Nitro, Drones, Shield, Gate }
     enum Mood { Neutral, Smile, Serious }
 
     struct Line
@@ -26,26 +28,36 @@ public class Tutorial : MonoBehaviour
         new Line("Rookie, this is Lieutenant Nara Voss on the command channel. I'll talk you through your first run.", Need.None, Mood.Smile),
         new Line("Move your mouse to steer. Go on, swing the nose left and right.", Need.Steer),
         new Line("W opens the throttle, S brakes. Feel the difference.", Need.Throttle),
-        new Line("Rocks ahead! Left mouse button or Space fires your lasers. Clear me a path.", Need.Fire, Mood.Serious),
+        new Line("Rocks ahead! Left mouse button or Space fires your lasers. Clear me a path.", Need.Rocks, Mood.Serious),
         new Line("Right mouse or F launches a torpedo. Big rock, big boom.", Need.Torpedo, Mood.Smile),
         new Line("Those blue crystals charge your nitro. Hold Shift to burn it.", Need.Nitro),
-        new Line("A and D roll the ship. Q fires a homing missile at the nearest target.", Need.None),
-        new Line("You've got three shields. Grab the shield pickups to recharge them. Don't waste them.", Need.None, Mood.Serious),
-        new Line("Gate B is marked on your HUD. Get there as fast as you can. Good luck, rookie!", Need.None, Mood.Smile),
+        new Line("A and D roll the ship. Q fires a homing missile at the nearest target.", Need.Drones, Mood.Serious),
+        new Line("You've got three shields. Grab the shield pickups to recharge them. Don't waste them.", Need.Shield, Mood.Serious),
+        new Line("Gate B is marked on your HUD. Get there as fast as you can. Good luck, rookie!", Need.Gate, Mood.Smile),
     };
 
     const int HoloLayer = 30;
+    const float BeamHeight = 0.09f;   // gap between the projector and the bottom of the figure
     const float CharsPerSecond = 15f;
     static readonly Vector3 StagePos = new Vector3(0f, -3000f, 0f);
 
     GameManager game;
     PlayerShip ship;
+    FieldSpawner field;
+    readonly List<Object> targets = new List<Object>();   // what the current lesson put out there
+    int targetsAtStart;
+    bool usedNitro;
     CanvasGroup panel;
     Text subtitle;
     SkinnedMeshRenderer face;
     Transform bust;
     Material holo;
     RenderTexture rt;
+    RectTransform holoImage;
+    Material beamMat;
+    float glitchUntil, nextBandGlitch;
+    Vector4 band, band2;
+    float figureTop;
     AudioSource voice;
     readonly float[] samples = new float[256];
     int jaw = -1, smile = -1, browsUp = -1, browsDown = -1;
@@ -58,11 +70,12 @@ public class Tutorial : MonoBehaviour
     float nextGlitch;
     AudioClip clip;
 
-    public static Tutorial Create(GameManager g, PlayerShip p, RectTransform canvas, Font font)
+    public static Tutorial Create(GameManager g, PlayerShip p, FieldSpawner f, RectTransform canvas, Font font)
     {
         var t = new GameObject("Tutorial").AddComponent<Tutorial>();
         t.game = g;
         t.ship = p;
+        t.field = f;
         if (!t.BuildHologram()) { Destroy(t.gameObject); return null; }
         t.BuildUi(canvas, font);
         return t;
@@ -80,7 +93,7 @@ public class Tutorial : MonoBehaviour
         stage.SetParent(transform, false);
         stage.position = StagePos;
         bust = Instantiate(model, stage).transform;
-        bust.localPosition = Vector3.zero;
+        bust.localPosition = new Vector3(0f, BeamHeight, 0f);   // floats above the projector
         face = bust.GetComponentInChildren<SkinnedMeshRenderer>();
         Renderer r = face;
         if (r == null) r = bust.GetComponentInChildren<MeshRenderer>();
@@ -128,11 +141,16 @@ public class Tutorial : MonoBehaviour
             {
                 Vector3 mouth = r.transform.TransformPoint(sum / n);
                 Vector3 d = mouth - b.center; d.y = 0f;
-                if (d.sqrMagnitude > 1e-8f) fwd = d.normalized;
+                // the model's front is one of its local axes - snap to it so she faces the viewer squarely
+                if (d.sqrMagnitude > 1e-8f) fwd = Mathf.Abs(d.x) > Mathf.Abs(d.z) ? new Vector3(Mathf.Sign(d.x), 0f, 0f) : new Vector3(0f, 0f, Mathf.Sign(d.z));
             }
         }
 
-        // camera in front of the bust, slightly from below - a transmission from the projector
+        Projector(stage, b);
+        b.Encapsulate(StagePos + new Vector3(-0.09f, 0f, 0f));
+        b.Encapsulate(StagePos + new Vector3(0.09f, 0f, 0f));
+
+        // camera in front of the figure, a touch from above - like looking at a holo-table
         var camGo = new GameObject("Hologram Camera");
         camGo.transform.SetParent(stage, false);
         var cam = camGo.AddComponent<Camera>();
@@ -142,16 +160,22 @@ public class Tutorial : MonoBehaviour
         cam.fieldOfView = 20f;
         cam.nearClipPlane = 0.01f;
         cam.farClipPlane = 1000f;
-        rt = new RenderTexture(512, 512, 24, RenderTextureFormat.ARGB32) { name = "Hologram RT", antiAliasing = 4 };
+        rt = new RenderTexture(512, 704, 24, RenderTextureFormat.ARGB32) { name = "Hologram RT", antiAliasing = 4 };
         cam.targetTexture = rt;
         var data = cam.GetUniversalAdditionalCameraData();
         data.renderPostProcessing = false;
         data.renderShadows = false;
-        float size = Mathf.Max(b.size.y, b.size.x) * 1.08f;
+        cam.aspect = 512f / 704f;
+        float size = Mathf.Max(b.size.y, b.size.x / cam.aspect) * 1.06f;
         float dist = size * 0.5f / Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad);
-        Vector3 target = b.center + Vector3.up * b.size.y * 0.04f;
-        camGo.transform.position = target + fwd * dist - Vector3.up * dist * 0.08f;
+        Vector3 target = b.center;
+        camGo.transform.position = target + fwd * dist + Vector3.up * dist * 0.06f;
         camGo.transform.LookAt(target);
+
+        // no light shafts in the hologram's own picture (they would light up its whole background)
+        holoCam = cam;
+        UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering += BeforeCamera;
+        UnityEngine.Rendering.RenderPipelineManager.endCameraRendering += AfterCamera;
 
         // the game cameras must not see the hologram stage
         foreach (var c in Camera.allCameras) if (c != cam) c.cullingMask &= ~(1 << HoloLayer);
@@ -162,13 +186,160 @@ public class Tutorial : MonoBehaviour
         return true;
     }
 
+    Vector4 RandomBand()
+    {
+        float y = Random.Range(0.02f, figureTop);          // object space of the figure (0 = bottom)
+        float h = Random.Range(0.003f, 0.03f);
+        float shift = Random.Range(0.008f, 0.035f) * (Random.value < 0.5f ? -1f : 1f);
+        return new Vector4(y, h, shift, 1f);
+    }
+
+    // holo-projector under the figure: a small metal emitter disc with a blazing point of light, a cone of light
+    // widening up to the figure (with brighter streaks inside) and a soft glow on the disc
+    void Projector(Transform stage, Bounds figure)
+    {
+        figureTop = figure.size.y;
+        var beamShader = Resources.Load<Shader>("Pilot/HoloBeam");
+        if (beamShader == null) return;
+
+        var lit = Shader.Find("Universal Render Pipeline/Lit");
+        var metal = new Material(lit) { name = "Projector Metal" };
+        metal.SetColor("_BaseColor", new Color(0.55f, 0.58f, 0.62f));
+        metal.SetFloat("_Metallic", 0.85f);
+        metal.SetFloat("_Smoothness", 0.65f);
+        Disc(stage, "Projector Base", metal, new Vector3(0f, 0.004f, 0f), new Vector3(0.11f, 0.004f, 0.11f));
+        var dark = new Material(metal) { name = "Projector Ring" };
+        dark.SetColor("_BaseColor", new Color(0.25f, 0.27f, 0.3f));
+        Disc(stage, "Projector Ring", dark, new Vector3(0f, 0.009f, 0f), new Vector3(0.07f, 0.002f, 0.07f));
+        // its own little light so the metal shows (only the hologram camera's layer)
+        var l = new GameObject("Projector Light").AddComponent<Light>();
+        l.transform.SetParent(stage, false);
+        l.transform.localPosition = new Vector3(0f, 0.05f, 0.05f);
+        l.type = LightType.Point;
+        l.color = new Color(0.55f, 0.85f, 1f);
+        l.intensity = 0.6f;
+        l.range = 0.4f;
+        l.cullingMask = 1 << HoloLayer;
+
+        beamMat = new Material(beamShader) { name = "Projector Beam" };
+        beamMat.mainTexture = BeamTexture();
+        float top = BeamHeight + 0.01f;
+        float rTop = Mathf.Min(figure.extents.x, 0.2f) * 0.55f;
+        Cone(stage, "Beam", beamMat, 0.012f, 0.01f, rTop, top, 1f);
+        Cone(stage, "Beam Core", beamMat, 0.012f, 0.004f, rTop * 0.45f, top, 1.6f);
+
+        var glowMat = new Material(beamShader) { name = "Projector Glow" };
+        glowMat.mainTexture = GlowTexture();
+        glowMat.SetColor("_Color", new Color(0.6f, 0.95f, 1.3f, 1f));
+        var g = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        Destroy(g.GetComponent<Collider>());
+        g.name = "Emitter Glow";
+        g.transform.SetParent(stage, false);
+        g.transform.localPosition = new Vector3(0f, 0.012f, 0.01f);
+        g.transform.localScale = Vector3.one * 0.07f;
+        g.GetComponent<MeshRenderer>().sharedMaterial = glowMat;
+        g.layer = HoloLayer;
+        glowQuad = g.transform;
+    }
+
+    Transform glowQuad;
+
+    static void Disc(Transform parent, string name, Material m, Vector3 pos, Vector3 scale)
+    {
+        var d = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        Destroy(d.GetComponent<Collider>());
+        d.name = name;
+        d.transform.SetParent(parent, false);
+        d.transform.localPosition = pos;
+        d.transform.localScale = scale;
+        var r = d.GetComponent<MeshRenderer>();
+        r.sharedMaterial = m;
+        r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        d.layer = HoloLayer;
+    }
+
+    // open cone from the emitter up to the figure; vertex alpha = brightness multiplier
+    static void Cone(Transform parent, string name, Material m, float y0, float r0, float r1, float y1, float k)
+    {
+        const int Seg = 40;
+        var v = new Vector3[(Seg + 1) * 2];
+        var uv = new Vector2[v.Length];
+        var col = new Color[v.Length];
+        var tri = new int[Seg * 6];
+        for (int i = 0; i <= Seg; i++)
+        {
+            float a = i / (float)Seg * Mathf.PI * 2f;
+            var dir = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a));
+            v[i * 2] = dir * r0 + Vector3.up * y0;
+            v[i * 2 + 1] = dir * r1 + Vector3.up * y1;
+            uv[i * 2] = new Vector2(i / (float)Seg * 3f, 0f);
+            uv[i * 2 + 1] = new Vector2(i / (float)Seg * 3f, 1f);
+            col[i * 2] = col[i * 2 + 1] = new Color(1f, 1f, 1f, k);
+            if (i < Seg)
+            {
+                int o = i * 6, b = i * 2;
+                tri[o] = b; tri[o + 1] = b + 1; tri[o + 2] = b + 2;
+                tri[o + 3] = b + 2; tri[o + 4] = b + 1; tri[o + 5] = b + 3;
+            }
+        }
+        var mesh = new Mesh { name = name, vertices = v, uv = uv, colors = col, triangles = tri };
+        mesh.RecalculateBounds();
+        var go = new GameObject(name);
+        go.transform.SetParent(parent, false);
+        go.AddComponent<MeshFilter>().sharedMesh = mesh;
+        var r = go.AddComponent<MeshRenderer>();
+        r.sharedMaterial = m;
+        r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        go.layer = HoloLayer;
+    }
+
+    // beam: bright at the emitter, fading upwards, with vertical streaks of light
+    static Texture2D BeamTexture()
+    {
+        const int W = 128, H = 128;
+        var tex = new Texture2D(W, H, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Repeat };
+        var px = new Color[W * H];
+        var rng = new System.Random(3);
+        var streak = new float[W];
+        for (int x = 0; x < W; x++) streak[x] = (float)rng.NextDouble();
+        for (int x = 0; x < W; x++) streak[x] = Mathf.Max(streak[x], streak[(x + 1) % W] * 0.8f);
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+            {
+                float v = y / (H - 1f);
+                float s = 0.35f + 0.65f * Mathf.Pow(streak[x], 3f);
+                float c = s * (0.12f + 0.9f * Mathf.Pow(1f - v, 2.2f)) * Mathf.SmoothStep(0f, 1f, (1f - v) / 0.15f);
+                px[y * W + x] = new Color(c, c, c, 1f);
+            }
+        tex.SetPixels(px);
+        tex.Apply(true);
+        return tex;
+    }
+
+    static Texture2D GlowTexture()
+    {
+        const int S = 64;
+        var tex = new Texture2D(S, S, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp };
+        var px = new Color[S * S];
+        for (int y = 0; y < S; y++)
+            for (int x = 0; x < S; x++)
+            {
+                float u = x / (S - 1f) * 2f - 1f, w = y / (S - 1f) * 2f - 1f, r = Mathf.Sqrt(u * u + w * w);
+                float c = (Mathf.Exp(-r * r * 30f) * 2f + Mathf.Exp(-r * r * 5f) * 0.5f) * Mathf.Clamp01((1f - r) * 3f);
+                px[y * S + x] = new Color(c, c, c, 1f);
+            }
+        tex.SetPixels(px);
+        tex.Apply(true);
+        return tex;
+    }
+
     void BuildUi(RectTransform canvas, Font font)
     {
         var root = new GameObject("Transmission", typeof(RectTransform), typeof(CanvasGroup)).GetComponent<RectTransform>();
         root.SetParent(canvas, false);
         root.anchorMin = root.anchorMax = root.pivot = new Vector2(1f, 0f);
         root.anchoredPosition = new Vector2(-36f, 70f);
-        root.sizeDelta = new Vector2(300f, 330f);
+        root.sizeDelta = new Vector2(300f, 440f);
         panel = root.GetComponent<CanvasGroup>();
         panel.alpha = 0f;
         panel.blocksRaycasts = false;
@@ -177,10 +348,14 @@ public class Tutorial : MonoBehaviour
         img.rectTransform.SetParent(root, false);
         img.rectTransform.anchorMin = img.rectTransform.anchorMax = new Vector2(0.5f, 0f);
         img.rectTransform.pivot = new Vector2(0.5f, 0f);
-        img.rectTransform.sizeDelta = new Vector2(300f, 300f);
-        img.rectTransform.anchoredPosition = new Vector2(0f, 20f);
+        img.rectTransform.sizeDelta = new Vector2(300f, 412f);
+        img.rectTransform.anchoredPosition = new Vector2(0f, 0f);
         img.texture = rt;
         img.raycastTarget = false;
+        // additive: the render texture's black background disappears completely, the hologram is pure light
+        var add = Resources.Load<Shader>("Pilot/HoloBeam");
+        if (add != null) img.material = new Material(add) { name = "Hologram UI" };
+        holoImage = img.rectTransform;
 
         var name = Label(root, font, "LT. NARA VOSS  ·  FLIGHT CONTROL", 17, new Color(0.55f, 0.85f, 1f, 0.9f), TextAnchor.LowerCenter);
         name.rectTransform.anchorMin = name.rectTransform.anchorMax = new Vector2(0.5f, 1f);
@@ -219,8 +394,26 @@ public class Tutorial : MonoBehaviour
         return t;
     }
 
+    Camera holoCam;
+    Vector4 savedRays;
+    static readonly int GodRaySun = Shader.PropertyToID("_GodRaySun");
+
+    void BeforeCamera(UnityEngine.Rendering.ScriptableRenderContext ctx, Camera c)
+    {
+        if (c != holoCam) return;
+        savedRays = Shader.GetGlobalVector(GodRaySun);
+        Shader.SetGlobalVector(GodRaySun, Vector4.zero);
+    }
+
+    void AfterCamera(UnityEngine.Rendering.ScriptableRenderContext ctx, Camera c)
+    {
+        if (c == holoCam) Shader.SetGlobalVector(GodRaySun, savedRays);
+    }
+
     void OnDestroy()
     {
+        UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering -= BeforeCamera;
+        UnityEngine.Rendering.RenderPipelineManager.endCameraRendering -= AfterCamera;
         if (rt != null) rt.Release();
     }
 
@@ -249,16 +442,18 @@ public class Tutorial : MonoBehaviour
             else
             {
                 lineTime += Time.deltaTime;
-                if (!spoken && lineTime >= lineLength) { spoken = true; waitTime = 0f; }
+                if (!spoken && lineTime >= lineLength) { spoken = true; waitTime = 0f; Spawn(); }
                 if (spoken)
                 {
                     waitTime += Time.deltaTime;
                     bool need = Script[step].need != Need.None;
-                    if ((!need && waitTime > 1.2f) || (need && satisfied && waitTime > 0.6f) || waitTime > 12f) Next();
+                    // talking-only lines move on by themselves; lessons wait until the player has done it
+                    if ((!need && waitTime > 1.2f) || (need && satisfied && waitTime > 0.8f)) Next();
+                    else if (need && !satisfied && AllGone() && targetsAtStart > 0) Spawn();   // missed them - send again
                 }
             }
         }
-        else if (game.State != GameManager.GameStateKind.Countdown) Finish();
+        else if (game.State == GameManager.GameStateKind.Completed || game.State == GameManager.GameStateKind.Destroyed) Finish();
 
         Animate();
     }
@@ -272,6 +467,9 @@ public class Tutorial : MonoBehaviour
         spoken = false;
         satisfied = false;
         mouseTravel = 0f;
+        usedNitro = false;
+        targets.Clear();
+        targetsAtStart = 0;
         clip = Resources.Load<AudioClip>($"Tutorial/tut_{step + 1:00}");
         lineLength = clip != null ? clip.length + 0.3f : line.text.Length / CharsPerSecond + 0.5f;
         if (clip != null)
@@ -292,21 +490,99 @@ public class Tutorial : MonoBehaviour
         PlayerPrefs.SetInt("tutorial_seen", 1);
     }
 
-    // has the player tried what the current line asks for?
+    // has the player done what the current lesson asks for?
     void Track()
     {
         if (step < 0 || step >= Script.Length) return;
         var kb = Keyboard.current;
         var mouse = Mouse.current;
         if (mouse != null) mouseTravel += mouse.delta.ReadValue().magnitude;
+        if (!spoken) return;   // nothing counts before she has explained it
         switch (Script[step].need)
         {
             case Need.Steer: satisfied |= mouseTravel > 900f; break;
             case Need.Throttle: satisfied |= kb != null && (kb.wKey.isPressed || kb.sKey.isPressed); break;
-            case Need.Fire: satisfied |= (mouse != null && mouse.leftButton.isPressed) || (kb != null && kb.spaceKey.isPressed); break;
-            case Need.Torpedo: satisfied |= (mouse != null && mouse.rightButton.wasPressedThisFrame) || (kb != null && kb.fKey.wasPressedThisFrame); break;
-            case Need.Nitro: satisfied |= kb != null && (kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed); break;
+            case Need.Rocks: satisfied |= Destroyed() >= 3; break;
+            case Need.Torpedo: satisfied |= Destroyed() >= 1; break;
+            case Need.Nitro:
+                usedNitro |= ship != null && ship.Boosting;
+                satisfied |= usedNitro && Destroyed() >= 1;   // collected at least one crystal and burnt nitro
+                break;
+            case Need.Drones: satisfied |= targetsAtStart > 0 && AllGone() && Destroyed() >= 1; break;
+            case Need.Shield: satisfied |= Destroyed() >= 1; break;
+            case Need.Gate: break;   // the game completes the mission when the ship flies through gate B
         }
+    }
+
+    // ---- lesson objects (placed ahead of the ship, inside the flight tube)
+
+    int Destroyed()
+    {
+        int n = 0;
+        foreach (var t in targets) if (t == null) n++;
+        return n;
+    }
+
+    // all of them destroyed / collected, or left behind the ship
+    bool AllGone()
+    {
+        if (ship == null) return false;
+        float z = ship.transform.position.z;
+        foreach (var t in targets)
+        {
+            var c = t as Component;
+            if (c != null && c.transform.position.z > z - 5f) return false;
+        }
+        return true;
+    }
+
+    Vector3 Ahead(float dist, float spread)
+    {
+        Vector3 p = ship.transform.position;
+        Vector3 f = ship.Velocity.sqrMagnitude > 1f ? ship.Velocity.normalized : Vector3.forward;
+        if (f.z < 0.6f) f = (f + Vector3.forward).normalized;
+        Vector3 q = p + f * dist + new Vector3(Random.Range(-spread, spread), Random.Range(-spread, spread) * 0.6f, Random.Range(-spread, spread) * 0.5f);
+        // keep it inside the tube, well away from its wall
+        Vector2 r = new Vector2(q.x, q.y);
+        float max = FieldSpawner.TunnelRadius * 0.7f;
+        if (r.magnitude > max) { r = r.normalized * max; q.x = r.x; q.y = r.y; }
+        return q;
+    }
+
+    void Spawn()
+    {
+        if (field == null || ship == null || step < 0 || step >= Script.Length) return;
+        targets.Clear();
+        switch (Script[step].need)
+        {
+            case Need.Rocks:
+                for (int i = 0; i < 6; i++) targets.Add(field.SpawnRock(Ahead(150f + i * 14f, 22f), Random.Range(2.2f, 3.6f)));
+                break;
+            case Need.Torpedo:
+                targets.Add(field.SpawnRock(Ahead(190f, 4f), 7f));
+                break;
+            case Need.Nitro:
+                for (int i = 0; i < 6; i++) targets.Add(field.SpawnPickup(Ahead(110f + i * 9f, 0f), false));
+                break;
+            case Need.Drones:
+            {
+                Vector3 c = Ahead(300f, 10f);
+                for (int i = 0; i < 2; i++)
+                {
+                    Vector3 pos = c + new Vector3(i == 0 ? -14f : 14f, 4f, 0f);
+                    Vector3 v = (ship.transform.position + Vector3.forward * 60f - pos).normalized * 22f;   // slow, straight at you
+                    targets.Add(field.SpawnEnemy(pos, v, false));
+                }
+                break;
+            }
+            case Need.Shield:
+                targets.Add(field.SpawnPickup(Ahead(130f, 0f), true));
+                break;
+            case Need.Gate:
+                game.MoveGate(new Vector3(0f, 0f, ship.transform.position.z + 520f));
+                break;
+        }
+        targetsAtStart = targets.Count;
     }
 
     // ------------------------------------------------------------------ face and hologram
@@ -375,9 +651,29 @@ public class Tutorial : MonoBehaviour
         float nod = talking ? Mathf.Sin(t * 5.3f) * jawW * 1.6f : 0f;
         bust.localRotation = Quaternion.Euler(Mathf.Sin(t * 0.7f) * 1.2f + nod, Mathf.Sin(t * 0.43f) * 4f, Mathf.Sin(t * 0.31f) * 1.5f);
 
-        // signal glitches: on every new line and at random moments
-        if (Time.time > nextGlitch) { glitch = Mathf.Max(glitch, Random.Range(0.4f, 1f)); nextGlitch = Time.time + Random.Range(2.5f, 7f); }
+        // signal glitches at random moments and random heights: slices of the figure jump sideways and tear,
+        // sometimes the whole picture jerks and the beam flickers
+        if (Time.time > nextBandGlitch)
+        {
+            nextBandGlitch = Time.time + Random.Range(1.2f, 4.5f);
+            glitchUntil = Time.time + Random.Range(0.06f, 0.28f);
+            band = RandomBand();
+            band2 = Random.value < 0.45f ? RandomBand() : Vector4.zero;
+            if (Random.value < 0.3f) glitch = Mathf.Max(glitch, Random.Range(0.5f, 1f));
+        }
+        bool on = Time.time < glitchUntil;
+        if (on && Random.value < 0.25f) band.x += Random.Range(-0.02f, 0.02f);   // the tear wanders while it lasts
+        holo.SetVector("_Band", on ? band : Vector4.zero);
+        holo.SetVector("_Band2", on ? band2 : Vector4.zero);
+        if (Time.time > nextGlitch) { glitch = Mathf.Max(glitch, Random.Range(0.4f, 1f)); nextGlitch = Time.time + Random.Range(3f, 8f); }
         glitch = Mathf.MoveTowards(glitch, 0f, dt * 3.5f);
         holo.SetFloat("_Glitch", glitch);
+        if (holoImage != null)
+            holoImage.anchoredPosition = on && band.w > 0f && Random.value < 0.35f ? new Vector2(Random.Range(-6f, 6f), Random.Range(-2f, 2f)) : Vector2.zero;
+        if (beamMat != null)
+        {
+            float flick = 0.85f + 0.15f * Mathf.PerlinNoise(Time.time * 7f, 0.5f) - (on ? Random.Range(0f, 0.4f) : 0f);
+            beamMat.SetColor("_Color", new Color(0.35f, 0.8f, 1.2f, 1f) * flick);
+        }
     }
 }
