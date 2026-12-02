@@ -194,39 +194,20 @@ public class Tutorial : MonoBehaviour
         return new Vector4(y, h, shift, 1f);
     }
 
-    // holo-projector under the figure: a small metal emitter disc with a blazing point of light, a cone of light
-    // widening up to the figure (with brighter streaks inside) and a soft glow on the disc
+    // projection under the figure: no device, just light - a blazing point at the bottom edge and a cone of
+    // light (with brighter streaks inside) widening up to the figure it builds
     void Projector(Transform stage, Bounds figure)
     {
         figureTop = figure.size.y;
         var beamShader = Resources.Load<Shader>("Pilot/HoloBeam");
         if (beamShader == null) return;
 
-        var lit = Shader.Find("Universal Render Pipeline/Lit");
-        var metal = new Material(lit) { name = "Projector Metal" };
-        metal.SetColor("_BaseColor", new Color(0.55f, 0.58f, 0.62f));
-        metal.SetFloat("_Metallic", 0.85f);
-        metal.SetFloat("_Smoothness", 0.65f);
-        Disc(stage, "Projector Base", metal, new Vector3(0f, 0.004f, 0f), new Vector3(0.11f, 0.004f, 0.11f));
-        var dark = new Material(metal) { name = "Projector Ring" };
-        dark.SetColor("_BaseColor", new Color(0.25f, 0.27f, 0.3f));
-        Disc(stage, "Projector Ring", dark, new Vector3(0f, 0.009f, 0f), new Vector3(0.07f, 0.002f, 0.07f));
-        // its own little light so the metal shows (only the hologram camera's layer)
-        var l = new GameObject("Projector Light").AddComponent<Light>();
-        l.transform.SetParent(stage, false);
-        l.transform.localPosition = new Vector3(0f, 0.05f, 0.05f);
-        l.type = LightType.Point;
-        l.color = new Color(0.55f, 0.85f, 1f);
-        l.intensity = 0.6f;
-        l.range = 0.4f;
-        l.cullingMask = 1 << HoloLayer;
-
         beamMat = new Material(beamShader) { name = "Projector Beam" };
         beamMat.mainTexture = BeamTexture();
         float top = BeamHeight + 0.01f;
         float rTop = Mathf.Min(figure.extents.x, 0.2f) * 0.55f;
-        Cone(stage, "Beam", beamMat, 0.012f, 0.01f, rTop, top, 1f);
-        Cone(stage, "Beam Core", beamMat, 0.012f, 0.004f, rTop * 0.45f, top, 1.6f);
+        Cone(stage, "Beam", beamMat, 0f, 0.006f, rTop, top, 1f);
+        Cone(stage, "Beam Core", beamMat, 0f, 0.002f, rTop * 0.45f, top, 1.6f);
 
         var glowMat = new Material(beamShader) { name = "Projector Glow" };
         glowMat.mainTexture = GlowTexture();
@@ -235,28 +216,14 @@ public class Tutorial : MonoBehaviour
         Destroy(g.GetComponent<Collider>());
         g.name = "Emitter Glow";
         g.transform.SetParent(stage, false);
-        g.transform.localPosition = new Vector3(0f, 0.012f, 0.01f);
-        g.transform.localScale = Vector3.one * 0.07f;
+        g.transform.localPosition = new Vector3(0f, 0.004f, 0.01f);
+        g.transform.localScale = Vector3.one * 0.05f;
         g.GetComponent<MeshRenderer>().sharedMaterial = glowMat;
         g.layer = HoloLayer;
         glowQuad = g.transform;
     }
 
     Transform glowQuad;
-
-    static void Disc(Transform parent, string name, Material m, Vector3 pos, Vector3 scale)
-    {
-        var d = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-        Destroy(d.GetComponent<Collider>());
-        d.name = name;
-        d.transform.SetParent(parent, false);
-        d.transform.localPosition = pos;
-        d.transform.localScale = scale;
-        var r = d.GetComponent<MeshRenderer>();
-        r.sharedMaterial = m;
-        r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-        d.layer = HoloLayer;
-    }
 
     // open cone from the emitter up to the figure; vertex alpha = brightness multiplier
     static void Cone(Transform parent, string name, Material m, float y0, float r0, float r1, float y1, float k)
