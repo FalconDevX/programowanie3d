@@ -308,12 +308,16 @@ public class PlayerShip : MonoBehaviour
 
     void FireLasers()
     {
-        // all four wing-tip cannons fire together, each bolt starting right at its own muzzle
+        // all four wing-tip cannons fire together, each bolt starting right at its own muzzle; the bolts
+        // converge on whatever is under the crosshair (or 200 m ahead), so they hit what you aim at
+        Vector3 aim = pivot.forward;
+        float dist = field != null ? field.AimDistance(transform.position, aim, 200f) : 200f;
+        Vector3 aimPoint = transform.position + aim * dist;
         for (int i = 0; i < cannons.Length; i++)
         {
             var t = laserPool.Count > 0 ? laserPool.Pop() : Instantiate(laserPrefab).transform;
             t.gameObject.SetActive(true);
-            Vector3 v = LaserDirection(cannons[i].position) * laserSpeed + velocity;
+            Vector3 v = LaserDirection(cannons[i].position, aimPoint) * laserSpeed + velocity;
             // the bolt mesh is centred on its pivot - push it forward by half its length so its tail sits in the muzzle
             t.SetPositionAndRotation(cannons[i].position + v.normalized * 1.9f, Quaternion.LookRotation(v));
             shots.Add(new Shot { t = t, v = v, life = laserLifetime });
@@ -321,14 +325,15 @@ public class PlayerShip : MonoBehaviour
         if (SoundManager.I) SoundManager.Play(SoundManager.I.laser, 0.35f, Random.Range(0.95f, 1.08f));
     }
 
-    // straight ahead, or slightly bent towards the lead marker when the aim is already close to it
-    Vector3 LaserDirection(Vector3 from)
+    // towards the aim point, or slightly bent towards an enemy's lead marker when the aim is already close to it
+    Vector3 LaserDirection(Vector3 from, Vector3 aimPoint)
     {
         Vector3 dir = pivot.forward;
+        Vector3 conv = (aimPoint - from).normalized;
         if (field != null && field.FindLead(transform.position, dir, velocity, laserSpeed, 25f, out Vector3 lead)
             && Vector3.Angle(dir, lead - transform.position) < assistAngle)
-            dir = (lead - from).normalized;
-        return dir;
+            return (lead - from).normalized;
+        return conv;
     }
 
     void FireMissile()

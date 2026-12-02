@@ -869,6 +869,28 @@ public class FieldSpawner : MonoBehaviour
         return found;
     }
 
+    // distance to the first rock / fighter along the aim line (the four cannons converge there)
+    public float AimDistance(Vector3 origin, Vector3 dir, float max)
+    {
+        float best = max;
+        Vector3 b = origin + dir * max;
+        foreach (var s in asteroids)
+        {
+            if (s == null) continue;
+            float along = Vector3.Dot(s.transform.position - origin, dir);
+            if (along < 2f || along - s.HitRadius > best) continue;
+            if (SegmentSphere(origin, b, s.transform.position, s.HitRadius, out _)) best = Mathf.Max(5f, along - s.HitRadius * 0.5f);
+        }
+        foreach (var e in enemies)
+        {
+            if (e == null) continue;
+            float along = Vector3.Dot(e.transform.position - origin, dir);
+            if (along < 2f || along > best) continue;
+            if (SegmentSphere(origin, b, e.transform.position, e.radius + 0.5f, out _)) best = Mathf.Max(5f, along);
+        }
+        return best;
+    }
+
     static bool SegmentSphere(Vector3 a, Vector3 b, Vector3 c, float r, out Vector3 point)
     {
         Vector3 ab = b - a;
