@@ -49,8 +49,8 @@ public class SettingsPanel : MonoBehaviour
         qualityText.text = Settings.QualityNames[Settings.Quality];
     }
 
-    public void QualityPrev() { Settings.Quality = (Settings.Quality + 2) % 3; Describe(); }
-    public void QualityNext() { Settings.Quality = (Settings.Quality + 1) % 3; Describe(); }
+    public void QualityPrev() { int n = Settings.QualityNames.Length; Settings.Quality = (Settings.Quality + n - 1) % n; Describe(); }
+    public void QualityNext() { Settings.Quality = (Settings.Quality + 1) % Settings.QualityNames.Length; Describe(); }
 
     public void ResetDefaults()
     {

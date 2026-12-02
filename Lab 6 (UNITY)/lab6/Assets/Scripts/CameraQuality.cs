@@ -21,6 +21,7 @@ public class CameraQuality : MonoBehaviour
         int q = Settings.Quality;
         data.renderPostProcessing = q >= 1;
         data.antialiasing = q >= 2 ? AntialiasingMode.SubpixelMorphologicalAntiAliasing : AntialiasingMode.None;
+        data.antialiasingQuality = q >= 3 ? AntialiasingQuality.High : AntialiasingQuality.Medium;
         QualitySettings.vSyncCount = 1;
     }
 }

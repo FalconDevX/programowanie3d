@@ -5,14 +5,14 @@ public static class Settings
 {
     public static event System.Action Changed;
 
-    public static readonly string[] QualityNames = { "LOW", "MEDIUM", "HIGH" };
+    public static readonly string[] QualityNames = { "LOW", "MEDIUM", "HIGH", "ULTRA" };
 
     public static float MasterVolume { get => PlayerPrefs.GetFloat("set_master", 0.8f); set => SetFloat("set_master", value); }
     public static float MusicVolume { get => PlayerPrefs.GetFloat("set_music", 0.6f); set => SetFloat("set_music", value); }
     public static float SfxVolume { get => PlayerPrefs.GetFloat("set_sfx", 0.8f); set => SetFloat("set_sfx", value); }
     // mouse sensitivity: how fast mouse movement turns the aim direction
     public static float MouseSensitivity { get => PlayerPrefs.GetFloat("set_sensitivity", 1.0f); set => SetFloat("set_sensitivity", value); }
-    public static int Quality { get => PlayerPrefs.GetInt("set_quality", 2); set { PlayerPrefs.SetInt("set_quality", Mathf.Clamp(value, 0, 2)); Apply(); } }
+    public static int Quality { get => Mathf.Clamp(PlayerPrefs.GetInt("set_quality", 2), 0, QualityNames.Length - 1); set { PlayerPrefs.SetInt("set_quality", Mathf.Clamp(value, 0, QualityNames.Length - 1)); Apply(); } }
     public static bool Fullscreen { get => PlayerPrefs.GetInt("set_fullscreen", 0) == 1; set { PlayerPrefs.SetInt("set_fullscreen", value ? 1 : 0); Apply(true); } }
     public static bool InvertY { get => PlayerPrefs.GetInt("set_invert_y", 0) == 1; set { PlayerPrefs.SetInt("set_invert_y", value ? 1 : 0); Apply(); } }
     public static bool CockpitView { get => PlayerPrefs.GetInt("set_cockpit", 0) == 1; set { PlayerPrefs.SetInt("set_cockpit", value ? 1 : 0); Apply(); } }
@@ -34,7 +34,7 @@ public static class Settings
     public static void Apply(bool screen = false)
     {
         AudioListener.volume = MasterVolume;
-        int unityLevel = Quality == 2 ? QualitySettings.names.Length - 1 : 0;
+        int unityLevel = Quality >= 2 ? QualitySettings.names.Length - 1 : 0;
         if (QualitySettings.GetQualityLevel() != unityLevel) QualitySettings.SetQualityLevel(unityLevel, true);
         if (screen)
         {
