@@ -2,9 +2,10 @@ using System.Collections.Generic;
 using UnityEngine;
 
 // Endless asteroid field for the race from A (start) to B (finish gate). Space is split into cubic cells;
-// every cell's content (rocks of very different sizes, crystals, shields) is generated deterministically
-// from its coordinates, and cells are streamed in and out around the player - so the field is huge,
-// has no edge to fly around, and looks the same when you come back. Also: enemies, collisions, weapon hits.
+// every cell's content (rocks of very different sizes, nitro crystals, shields) is generated deterministically
+// from its coordinates, and cells are streamed in and out around the player. The ship itself is confined to an
+// invisible tube along the route (see TunnelRadiusAt) - the field all around it is the illusion of open space.
+// Also: enemies, collisions, weapon hits.
 public class FieldSpawner : MonoBehaviour
 {
     public GameObject[] asteroidPrefabs;
@@ -22,6 +23,17 @@ public class FieldSpawner : MonoBehaviour
     const float StartClear = 40f;       // empty bubble around point A
     const float GateClear = 32f;        // empty bubble around the finish gate B
     public const float ViewDistance = SpawnRadius;
+
+    // The ship flies inside an invisible tube along +Z from A to B; the rocks outside it are just scenery.
+    // Near the finish the tube narrows into a funnel that leads straight into gate B.
+    public const float TunnelRadius = 45f;
+    const float FunnelEndRadius = 8f;     // tube radius at the gate itself (smaller than the gate's 12 m)
+    const float FunnelSlope = 0.17f;      // how fast the funnel widens with distance before the gate
+
+    public float TunnelRadiusAt(float z) =>
+        Mathf.Min(TunnelRadius, FunnelEndRadius + Mathf.Max(0f, gatePos.z - z) * FunnelSlope);
+
+    static float Radial(Vector3 p) => new Vector2(p.x, p.y).magnitude;
 
     LevelDefinition level;
     PlayerShip player;
@@ -191,6 +203,14 @@ public class FieldSpawner : MonoBehaviour
         {
             giantR = Mathf.Lerp(14f, 34f, R());
             giantPos = RandomPoint();
+            // a giant must never plug the tube - push it sideways so it only towers next to the route
+            float clear = TunnelRadius + giantR + 4f;
+            float rad = Radial(giantPos);
+            if (rad < clear)
+            {
+                Vector2 dir = rad > 0.01f ? new Vector2(giantPos.x, giantPos.y) / rad : new Vector2(R() - 0.5f, 1f).normalized;
+                giantPos = new Vector3(dir.x * clear, dir.y * clear, giantPos.z);
+            }
             if (Blocked(giantPos, giantR)) giantR = 0f;
             else if (!smallOnly) Place(list, c, index, giantPos, giantR);
         }
@@ -218,24 +238,52 @@ public class FieldSpawner : MonoBehaviour
     {
         var rng = new System.Random(~(seed ^ (c.x * 73856093) ^ (c.y * 19349663) ^ (c.z * 83492791)));
         float R() => (float)rng.NextDouble();
-        Vector3 origin = (Vector3)c * CellSize;
-        Vector3 RandomPoint() => origin + new Vector3(R(), R(), R()) * CellSize;
-        int index;
-
-        // a short chain of crystals to fly through
-        index = 1000;
-        if (R() < 0.07f)
+        // pickups only inside the tube, where the player can actually reach them.
+        // Rolled once per 60 m slice of the route (the slice is owned by the cell that contains the tube axis).
+        if (c.x != 0 || c.y != 0) return;
+        Vector3 InTube(float z, float spread)
         {
-            Vector3 a = RandomPoint(), b = a + Random.onUnitSphere * 30f;
-            for (int i = 0; i < 5; i++, index++)
+            float ang = R() * Mathf.PI * 2f;
+            float rad = Mathf.Sqrt(R()) * TunnelRadiusAt(z) * spread;
+            return new Vector3(Mathf.Cos(ang) * rad, Mathf.Sin(ang) * rad, z);
+        }
+
+        // nitro crystals: either a chain to fly through (roughly along the route) or a loose pile to sweep up
+        if (R() < 0.45f)
+        {
+            float z0 = (c.z + R() * 0.5f) * CellSize;
+            if (R() < 0.5f)
             {
-                Vector3 p = Vector3.Lerp(a, b, i / 4f);
-                if (!Blocked(p, 0f)) PlacePickup(list, c, index, crystalPrefab, p, false);
+                Vector3 a = InTube(z0, 0.65f);
+                Vector3 b = InTube(z0 + 32f, 0.65f);
+                b = Vector3.Lerp(a, b, 0.45f);            // keep the chain fairly straight
+                b.z = z0 + 32f;
+                int n = 4 + (int)(R() * 3f);
+                for (int i = 0; i < n; i++)
+                {
+                    Vector3 p = Vector3.Lerp(a, b, i / (n - 1f));
+                    if (!Blocked(p, 0f) && p.z < gatePos.z) PlacePickup(list, c, 1000 + i, crystalPrefab, p, false);
+                }
+            }
+            else
+            {
+                Vector3 centre = InTube(z0 + 15f, 0.6f);
+                int n = 4 + (int)(R() * 5f);
+                for (int i = 0; i < n; i++)
+                {
+                    Vector3 off = new Vector3(R() - 0.5f, R() - 0.5f, R() - 0.5f) * 2f;
+                    Vector3 p = centre + Vector3.Scale(off, new Vector3(3.2f, 3.2f, 5f));
+                    if (!Blocked(p, 0f) && p.z < gatePos.z) PlacePickup(list, c, 1000 + i, crystalPrefab, p, false);
+                }
             }
         }
+
         // rare shield / torpedo refill
-        index = 2000;
-        if (R() < 0.015f) PlacePickup(list, c, index, shieldPrefab, RandomPoint(), true);
+        if (R() < 0.13f)
+        {
+            Vector3 p = InTube((c.z + R()) * CellSize, 0.65f);
+            if (!Blocked(p, 0f) && p.z < gatePos.z) PlacePickup(list, c, 2000, shieldPrefab, p, true);
+        }
     }
 
     void Place(List<GameObject> list, Vector3Int c, int index, Vector3 pos, float r)
@@ -280,12 +328,10 @@ public class FieldSpawner : MonoBehaviour
 
         int count = Random.value < 0.2f ? 2 : 1;   // sometimes a pair
         bool chase = Random.value < 0.65f;
-        // arrive from anywhere: ~35 % from ahead, the rest from the sides, above, below or behind
+        // the ship can't turn around in the tube, so enemies always arrive from ahead (straight on or at an angle)
         Vector3 pp = player.transform.position;
-        Vector3 fwd = player.Heading * Vector3.forward;
-        Vector3 from = Random.value < 0.35f
-            ? Vector3.Slerp(fwd, Random.onUnitSphere, 0.25f).normalized
-            : Random.onUnitSphere;
+        Vector3 from = Vector3.Slerp(Vector3.forward, Random.onUnitSphere, Random.Range(0.1f, 0.45f)).normalized;
+        if (from.z < 0.5f) from = (from + Vector3.forward).normalized;
         Vector3 basePos = pp + from * Random.Range(260f, 340f);
         // head roughly towards the player (with an offset so passers cross the view instead of ramming)
         Vector3 aimAt = pp + player.Velocity * 2f + Random.insideUnitSphere * 40f;

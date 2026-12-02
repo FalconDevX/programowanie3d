@@ -20,9 +20,9 @@ RenderSettings:
   m_FogDensity: 0.01
   m_LinearFogStart: 0
   m_LinearFogEnd: 300
-  m_AmbientSkyColor: {r: 0.12, g: 0.14, b: 0.22, a: 1}
-  m_AmbientEquatorColor: {r: 0.07, g: 0.07, b: 0.11, a: 1}
-  m_AmbientGroundColor: {r: 0.03, g: 0.03, b: 0.05, a: 1}
+  m_AmbientSkyColor: {r: 0.26, g: 0.28, b: 0.38, a: 1}
+  m_AmbientEquatorColor: {r: 0.16, g: 0.16, b: 0.21, a: 1}
+  m_AmbientGroundColor: {r: 0.09, g: 0.09, b: 0.12, a: 1}
   m_AmbientIntensity: 1
   m_AmbientMode: 1
   m_SubtractiveShadowColor: {r: 0.42, g: 0.478, b: 0.627, a: 1}
@@ -561,7 +561,7 @@ Light:
   serializedVersion: 13
   m_Type: 1
   m_Color: {r: 1, g: 0.96, b: 0.88, a: 1}
-  m_Intensity: 1.8
+  m_Intensity: 2.4
   m_Range: 10
   m_SpotAngle: 30
   m_InnerSpotAngle: 21.80208
@@ -4836,7 +4836,7 @@ MonoBehaviour:
     m_HorizontalOverflow: 1
     m_VerticalOverflow: 1
     m_LineSpacing: 1
-  m_Text: "MOUSE  steer   \xB7   LMB / SPACE  lasers   \xB7   RMB / F  torpedo   \xB7   W / S  throttle   \xB7   SHIFT  boost   \xB7   A / D  roll   \xB7   Q  missile   \xB7   V  view   \xB7   ESC  pause"
+  m_Text: "MOUSE  steer   \xB7   LMB / SPACE  lasers   \xB7   RMB / F  torpedo   \xB7   W / S  throttle   \xB7   SHIFT  nitro   \xB7   A / D  roll   \xB7   Q  missile   \xB7   V  view   \xB7   ESC  pause"
 --- !u!222 &1446425027
 CanvasRenderer:
   m_ObjectHideFlags: 0

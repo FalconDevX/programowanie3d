@@ -33,6 +33,11 @@ public class PlayerShip : MonoBehaviour
     public float stickRecentre = 1.3f;     // how fast the virtual stick drifts back to the centre
     public float aimDistance = 80f;        // distance of the aiming point shown by the crosshair
     public float assistAngle = 3f;         // lasers bend towards the lead marker when it is this close (degrees)
+    public float maxTurnAngle = 35f;       // the nose never points further than this from the route (+Z)
+    public float nitroBurnTime = 3.5f;     // seconds of Shift a full nitro bar lasts
+    public float nitroPerCrystal = 0.12f;  // a chain of 5 crystals = 60 % of the bar
+
+    public void AddNitro(float amount) => boostEnergy = Mathf.Min(1f, boostEnergy + amount);
 
     [Header("Weapons")]
     public float fireInterval = 0.11f;
@@ -77,11 +82,10 @@ public class PlayerShip : MonoBehaviour
     Vector2 stick;
     Vector3 angVel;           // pitch, yaw, roll in deg/s (smoothed - rotation has a bit of inertia)
     Vector3 velocity;
-    float bank, boostEnergy = 1f;
+    float bank, boostEnergy = 0.25f;   // a little nitro to start with
     Vector3 knock;   // push-back after bouncing off a big asteroid
     Quaternion heading = Quaternion.identity;
     float fireCooldown, torpedoCooldown;
-    int cannonIndex;
     float invulnerableUntil;
     bool invulnerable, destroyed;
     AudioSource engine;
@@ -164,8 +168,9 @@ public class PlayerShip : MonoBehaviour
         // ---- throttle and afterburner
         if (controlsEnabled)
         {
-            Boosting = shift && boostEnergy > 0.02f;
-            boostEnergy = Boosting ? Mathf.Max(0f, boostEnergy - dt / 3.5f) : Mathf.Min(1f, boostEnergy + dt / 7f);
+            // nitro: burns under Shift and does NOT recharge by itself - only crystals refill it
+            Boosting = shift && boostEnergy > 0.005f;
+            if (Boosting) boostEnergy = Mathf.Max(0f, boostEnergy - dt / nitroBurnTime);
             float target = baseSpeed * (Boosting ? boostFactor : w ? throttleFactor : brake ? brakeFactor : 1f);
             float accel = target > speed ? (Boosting ? 3.2f : 1.8f) : 2.6f;
             speed = Mathf.MoveTowards(speed, target, baseSpeed * accel * dt);
@@ -178,6 +183,7 @@ public class PlayerShip : MonoBehaviour
         Vector3 targetAng = new Vector3(-s.y * pitchRate, s.x * yawRate, roll * rollRate) * agility;
         angVel = Vector3.Lerp(angVel, targetAng, 1f - Mathf.Exp(-7f * dt));
         heading = heading * Quaternion.Euler(angVel * dt);
+        KeepInTunnelHeading(dt);
 
         // ---- velocity follows the nose with some grip (drifts in hard turns, more on the afterburner)
         Vector3 want = heading * Vector3.forward * speed;
@@ -185,7 +191,8 @@ public class PlayerShip : MonoBehaviour
         velocity = Vector3.Lerp(velocity, want, 1f - Mathf.Exp(-(Boosting ? 1.6f : 3.4f) * dt));
         transform.position += (velocity + knock) * dt;
         knock = Vector3.Lerp(knock, Vector3.zero, 1f - Mathf.Exp(-3f * dt));
-        AtBoundary = false;
+        KeepInTunnelPosition();
+        AtBoundary = false;   // the tube is invisible - no "boundary" warning, it just gently steers you back
 
         // visual bank into yaw turns (on top of the real roll)
         bank = Mathf.Lerp(bank, -s.x * 28f * agility, 1f - Mathf.Exp(-5f * dt));
@@ -217,9 +224,9 @@ public class PlayerShip : MonoBehaviour
         }
         if (fire && fireCooldown <= 0f && !Overheated)
         {
-            fireCooldown = fireInterval;
+            fireCooldown = fireInterval * 2f;          // all four cannons per volley, so half as many volleys
             FireLasers();
-            Heat = Mathf.Min(1f, Heat + heatPerVolley);
+            Heat = Mathf.Min(1f, Heat + heatPerVolley * 2f);
             if (Heat >= 1f)
             {
                 Overheated = true;
@@ -249,20 +256,65 @@ public class PlayerShip : MonoBehaviour
         UpdateShots(dt);
     }
 
+    // ---- invisible tube along +Z: the nose can't swing further than maxTurnAngle from the route
+    //      (so there is no turning back), and near the tube wall the nose is eased back towards the middle
+    void KeepInTunnelHeading(float dt)
+    {
+        Vector3 f = heading * Vector3.forward;
+        Vector3 target = f;
+
+        float lim = field != null ? field.TunnelRadiusAt(transform.position.z) : FieldSpawner.TunnelRadius;
+        Vector3 p = transform.position;
+        float d = new Vector2(p.x, p.y).magnitude;
+        float soft = lim * 0.7f;
+        if (d > soft)
+        {
+            float over = Mathf.Clamp01((d - soft) / Mathf.Max(0.01f, lim - soft));
+            Vector3 inward = new Vector3(-p.x, -p.y, 0f) / d;
+            // only correct the part of the nose that points outwards
+            float outward = Mathf.Max(0f, Vector3.Dot(f, -inward));
+            target = (f + inward * (outward + 0.15f) * over).normalized;
+            target = Vector3.RotateTowards(f, target, over * 70f * Mathf.Deg2Rad * dt, 0f);
+        }
+
+        if (Vector3.Angle(target, Vector3.forward) > maxTurnAngle)
+            target = Vector3.RotateTowards(Vector3.forward, target, maxTurnAngle * Mathf.Deg2Rad, 0f);
+
+        if (target != f)
+        {
+            heading = Quaternion.FromToRotation(f, target) * heading;   // keeps the roll
+            // kill the part of the turn rate that pushes against the limit, so it feels like a soft stop
+            angVel.x *= 0.85f;
+            angVel.y *= 0.85f;
+        }
+    }
+
+    // hard wall of the tube: never leave it, slide along it instead of bouncing
+    void KeepInTunnelPosition()
+    {
+        float lim = field != null ? field.TunnelRadiusAt(transform.position.z) : FieldSpawner.TunnelRadius;
+        Vector3 p = transform.position;
+        Vector2 r = new Vector2(p.x, p.y);
+        float d = r.magnitude;
+        if (d <= lim) return;
+        Vector2 n = r / d;
+        transform.position = new Vector3(n.x * lim, n.y * lim, p.z);
+        float vOut = velocity.x * n.x + velocity.y * n.y;
+        if (vOut > 0f) { velocity.x -= n.x * vOut; velocity.y -= n.y * vOut; }
+        float kOut = knock.x * n.x + knock.y * n.y;
+        if (kOut > 0f) { knock.x -= n.x * kOut; knock.y -= n.y * kOut; }
+    }
+
     void FireLasers()
     {
-        // two opposite cannons at once, alternating with the other pair
-        int a = cannonIndex % 2 == 0 ? 0 : 1;
-        int b = 3 - a;
-        cannonIndex++;
-        foreach (int i in new[] { a, b })
+        // all four wing-tip cannons fire together, each bolt starting right at its own muzzle
+        for (int i = 0; i < cannons.Length; i++)
         {
-            if (i >= cannons.Length) continue;
             var t = laserPool.Count > 0 ? laserPool.Pop() : Instantiate(laserPrefab).transform;
             t.gameObject.SetActive(true);
-            t.position = cannons[i].position;
             Vector3 v = LaserDirection(cannons[i].position) * laserSpeed + velocity;
-            t.rotation = Quaternion.LookRotation(v);
+            // the bolt mesh is centred on its pivot - push it forward by half its length so its tail sits in the muzzle
+            t.SetPositionAndRotation(cannons[i].position + v.normalized * 1.9f, Quaternion.LookRotation(v));
             shots.Add(new Shot { t = t, v = v, life = laserLifetime });
         }
         if (SoundManager.I) SoundManager.Play(SoundManager.I.laser, 0.35f, Random.Range(0.95f, 1.08f));

@@ -423,7 +423,7 @@ MonoBehaviour:
     m_HorizontalOverflow: 0
     m_VerticalOverflow: 1
     m_LineSpacing: 0.95
-  m_Text: <b>Blue crystals</b> are points. Race to <b>gate B</b> (orange marker) - beat your best time.
+  m_Text: <b>Blue crystals</b> fill the <b>nitro</b> bar - hold SHIFT to burn it. No turning back: race to <b>gate B</b> (orange marker) - beat your best time.
 --- !u!222 &142960093
 CanvasRenderer:
   m_ObjectHideFlags: 0

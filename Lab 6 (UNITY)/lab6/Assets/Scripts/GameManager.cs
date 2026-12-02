@@ -79,6 +79,11 @@ public class GameManager : MonoBehaviour
         GameState.kills = 0;
         GameState.victory = false;
         cam = chaseCamera.GetComponent<Camera>();
+        // The HUD is drawn straight onto the screen (overlay). As a camera-space canvas a few cm in front of a camera
+        // kilometres away from the origin it ran out of float precision - wobbly, "bent" text and a shifted layout.
+        var hudCanvas = canvasRect.GetComponent<Canvas>();
+        hudCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        hudCanvas.pixelPerfect = false;
 
         // level environment
         var sky = skies[Mathf.Clamp(level.sky, 0, skies.Length - 1)];
@@ -111,6 +116,8 @@ public class GameManager : MonoBehaviour
         Instantiate(finishGatePrefab, gatePos, Quaternion.identity);
         CreateGateMarker();
         CreateLeadMarker();
+        CreateNitroBar();
+        TunnelWall.Create(player, field, Effects.I != null ? Effects.I.particleMaterial : null);
 
         levelText.text = $"LEVEL {GameState.level + 1}/{Levels.All.Length}  ·  {level.name}";
         ShowPanel(pausePanel, false);
@@ -187,7 +194,7 @@ public class GameManager : MonoBehaviour
         if (State == GameStateKind.Playing)
         {
             raceTime += Time.deltaTime;
-            if ((player.transform.position - gatePos).magnitude < GateRadius) Complete();
+            if ((player.transform.position - gatePos).magnitude < GateRadius || player.Z >= gatePos.z) Complete();   // the tube funnels into the gate
         }
 
         // warning at the edge of the asteroid field
@@ -229,7 +236,7 @@ public class GameManager : MonoBehaviour
                 Vector2 edge = centre + dir * k;
                 var arrow = ThreatArrow(used++);
                 arrow.gameObject.SetActive(true);
-                if (RectTransformUtility.ScreenPointToLocalPointInRectangle(canvasRect, edge, cam, out Vector2 local))
+                if (RectTransformUtility.ScreenPointToLocalPointInRectangle(canvasRect, edge, null, out Vector2 local))
                     arrow.anchoredPosition = local;
                 float ang = Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg;
                 var glyph = arrow.GetChild(0) as RectTransform;
@@ -314,6 +321,59 @@ public class GameManager : MonoBehaviour
         arrow.alignment = TextAnchor.MiddleCenter;
         arrow.color = new Color(1f, 0.7f, 0.3f);
         arrow.raycastTarget = false;
+    }
+
+    // nitro bar under the torpedo icons (top left): filled by blue crystals, burnt by SHIFT
+    RectTransform nitroFill;
+    Image nitroFillImg;
+    float nitroPunch;
+    static readonly Color NitroColor = new Color(0.4f, 0.85f, 1f);
+
+    void CreateNitroBar()
+    {
+        if (torpedoIcons == null || torpedoIcons.Length == 0) return;
+        var parent = torpedoIcons[0].rectTransform.parent as RectTransform;
+        var caption = parent.Find("Torpedo Caption")?.GetComponent<Text>();
+        if (caption != null)
+        {
+            var c = Instantiate(caption, parent);
+            c.name = "Nitro Caption";
+            c.text = "NITRO  ·  SHIFT";
+            c.rectTransform.anchoredPosition = caption.rectTransform.anchoredPosition + new Vector2(0f, -66f);
+        }
+        var anchorRef = torpedoIcons[0].rectTransform;
+        var track = new GameObject("Nitro Track", typeof(RectTransform)).AddComponent<Image>();
+        track.rectTransform.SetParent(parent, false);
+        track.rectTransform.anchorMin = anchorRef.anchorMin;
+        track.rectTransform.anchorMax = anchorRef.anchorMax;
+        track.rectTransform.pivot = new Vector2(0f, 0.5f);
+        track.rectTransform.anchoredPosition = new Vector2(anchorRef.anchoredPosition.x - anchorRef.sizeDelta.x * 0.5f, anchorRef.anchoredPosition.y - 66f);
+        track.rectTransform.sizeDelta = new Vector2(220f, 8f);
+        track.color = new Color(1f, 1f, 1f, 0.15f);
+        track.raycastTarget = false;
+
+        nitroFillImg = new GameObject("Nitro Fill", typeof(RectTransform)).AddComponent<Image>();
+        nitroFill = nitroFillImg.rectTransform;
+        nitroFill.SetParent(track.rectTransform, false);
+        nitroFill.anchorMin = Vector2.zero;
+        nitroFill.anchorMax = new Vector2(0f, 1f);
+        nitroFill.offsetMin = nitroFill.offsetMax = Vector2.zero;
+        nitroFillImg.material = torpedoIcons[0].material;
+        nitroFillImg.color = NitroColor;
+        nitroFillImg.raycastTarget = false;
+    }
+
+    void UpdateNitroBar(float dt)
+    {
+        if (nitroFill == null) return;
+        float e = player.BoostEnergy;
+        nitroFill.anchorMax = new Vector2(e, 1f);
+        nitroPunch = Mathf.MoveTowards(nitroPunch, 0f, dt * 3f);
+        Color c = NitroColor;
+        if (player.Boosting) c = Color.Lerp(NitroColor, new Color(1f, 0.6f, 0.25f), 0.5f + 0.5f * Mathf.Sin(Time.time * 18f));
+        else if (e <= 0.005f) c = new Color(1f, 1f, 1f, 0.2f);
+        nitroFillImg.color = Color.Lerp(c, Color.white, nitroPunch);
+        nitroFill.parent.localScale = new Vector3(1f, 1f + nitroPunch * 0.8f, 1f);
     }
 
     void CreateLeadMarker()
@@ -413,7 +473,7 @@ public class GameManager : MonoBehaviour
             bArrow.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg);
             bArrow.anchoredPosition = dir.normalized * 40f;
         }
-        if (RectTransformUtility.ScreenPointToLocalPointInRectangle(canvasRect, sp, cam, out Vector2 local))
+        if (RectTransformUtility.ScreenPointToLocalPointInRectangle(canvasRect, sp, null, out Vector2 local))
             bMarker.anchoredPosition = local;
     }
 
@@ -442,6 +502,8 @@ public class GameManager : MonoBehaviour
         else
         {
             bonusPoints += 50;
+            player.AddNitro(player.nitroPerCrystal);
+            nitroPunch = 1f;
             Effects.PickupFlash(where, new Color(0.4f, 0.85f, 1f));
         }
         scorePunch = 1.35f;
@@ -650,7 +712,7 @@ public class GameManager : MonoBehaviour
         float dist = (gatePos - player.transform.position).magnitude;
         float progress = Mathf.Clamp01(1f - dist / startDist);
         progressFill.anchorMax = new Vector2(progress, 1f);
-        distanceText.text = $"TO B  {dist:0} m   ·   {player.speed:0} m/s   ·   BOOST {player.BoostEnergy * 100f:0}%   ·   MISSILES {player.missiles}{(player.Overheated ? "   ·   <color=#FF6650>LASERS OVERHEATED</color>" : "")}";
+        distanceText.text = $"TO B  {dist:0} m   ·   {player.speed:0} m/s   ·   NITRO {player.BoostEnergy * 100f:0}%   ·   MISSILES {player.missiles}{(player.Overheated ? "   ·   <color=#FF6650>LASERS OVERHEATED</color>" : "")}";
 
         for (int i = 0; i < shieldIcons.Length; i++)
         {
@@ -661,6 +723,7 @@ public class GameManager : MonoBehaviour
         }
         for (int i = 0; i < torpedoIcons.Length; i++)
             torpedoIcons[i].color = i < player.torpedoes ? Accent : new Color(1f, 1f, 1f, 0.15f);
+        UpdateNitroBar(dt);
 
         vignetteAlpha = Mathf.MoveTowards(vignetteAlpha,
             player.shields == 1 && State == GameStateKind.Playing ? 0.18f + 0.1f * Mathf.Sin(Time.time * 4f) : 0f, dt * 1.5f);
@@ -797,7 +860,7 @@ public class GameManager : MonoBehaviour
     {
         Vector3 sp = cam.WorldToScreenPoint(world);
         if (sp.z < 0f) return;
-        if (RectTransformUtility.ScreenPointToLocalPointInRectangle(canvasRect, sp, cam, out Vector2 local))
+        if (RectTransformUtility.ScreenPointToLocalPointInRectangle(canvasRect, sp, null, out Vector2 local))
             rt.anchoredPosition = local;
     }
 }

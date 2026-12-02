@@ -709,7 +709,7 @@ public static class ProjectBuilder
 
         // controls hint at the bottom
         Label(Anchor(Element("Bottom", hud, new Vector2(0, 24), new Vector2(1200, 36)), new Vector2(0.5f, 0f)),
-              "Hint", "MOUSE  steer   ·   LMB / SPACE  lasers   ·   RMB / F  torpedo   ·   W / S  throttle   ·   SHIFT  boost   ·   A / D  roll   ·   Q  missile   ·   Q  missile   ·   V  view   ·   ESC  pause", 20,
+              "Hint", "MOUSE  steer   ·   LMB / SPACE  lasers   ·   RMB / F  torpedo   ·   W / S  throttle   ·   SHIFT  nitro   ·   A / D  roll   ·   Q  missile   ·   V  view   ·   ESC  pause", 20,
               new Color(TextColor.r, TextColor.g, TextColor.b, 0.45f), new Vector2(600, 18), new Vector2(1200, 36), TextAnchor.MiddleCenter, true);
 
         // crosshairs (placed every frame along the line of fire) + steering marker
@@ -790,7 +790,7 @@ public static class ProjectBuilder
             { "Asteroid", "<b>Asteroids</b> don't move - dodge them or blast them (big ones take several hits)." },
             { "Enemy", "<b>Enemy fighters</b> (from level 3) fly at their own speed - they close in much faster than rocks." },
             { "Shield", "<b>Shields</b> - you have 3, every crash costs one. Green crystals with a ring give +1 shield and +1 torpedo." },
-            { "Star", "<b>Blue crystals</b> are points. Race to <b>gate B</b> (orange marker) - beat your best time." },
+            { "Star", "<b>Blue crystals</b> fill the <b>nitro</b> bar - hold SHIFT to burn it. No turning back: race to <b>gate B</b> (orange marker) - beat your best time." },
         };
         for (int i = 0; i < rows.GetLength(0); i++)
         {
