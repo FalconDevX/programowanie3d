@@ -8,7 +8,7 @@ Material:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: Planet_City_Atmosphere
-  m_Shader: {fileID: 4800000, guid: c1ea8e276ba7bbd168a8f959fdb6da0e, type: 3}
+  m_Shader: {fileID: 4800000, guid: 57504d6e8f561f34883c001fbd67dea5, type: 3}
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords: []
@@ -29,7 +29,10 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
+    - _Falloff: 4
     - _Fresnel: 3.5
+    - _Inner: 0.9825
+    - _Scatter: 1.5
     m_Colors:
     - _Color: {r: 0.45, g: 0.55, b: 0.9, a: 1}
   m_BuildTextureStacks: []

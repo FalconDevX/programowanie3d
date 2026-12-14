@@ -1,15 +1,15 @@
 using UnityEngine;
-using UnityEngine.Rendering.Universal;
 
-// Enables / disables post-processing and anti-aliasing according to the graphics quality setting.
+// Enables / disables post-processing and anti-aliasing according to the graphics quality setting (HDRP camera
+// settings, see Lab6Render.ApplyCameraQuality).
 [RequireComponent(typeof(Camera))]
 public class CameraQuality : MonoBehaviour
 {
-    UniversalAdditionalCameraData data;
+    Camera cam;
 
     void Awake()
     {
-        data = GetComponent<Camera>().GetUniversalAdditionalCameraData();
+        cam = GetComponent<Camera>();
         Settings.Changed += Refresh;
         Refresh();
     }
@@ -18,10 +18,7 @@ public class CameraQuality : MonoBehaviour
 
     void Refresh()
     {
-        int q = Settings.Quality;
-        data.renderPostProcessing = q >= 1;
-        data.antialiasing = q >= 2 ? AntialiasingMode.SubpixelMorphologicalAntiAliasing : AntialiasingMode.None;
-        data.antialiasingQuality = q >= 3 ? AntialiasingQuality.High : AntialiasingQuality.Medium;
+        Lab6Render.ApplyCameraQuality(cam, Settings.Quality);
         QualitySettings.vSyncCount = 1;
     }
 }

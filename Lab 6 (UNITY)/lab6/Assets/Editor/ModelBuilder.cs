@@ -39,6 +39,7 @@ public static class ModelBuilder
         s.crystal = PickupPrefab("PickupCrystal", new Color(0.3f, 0.8f, 1f), 0.6f);
         s.gate = FinishGate();
         s.planets = Planets();
+        StarDestroyer();
         return s;
     }
 
@@ -468,20 +469,27 @@ public static class ModelBuilder
         return list.ToArray();
     }
 
-    // High-detail asteroid pack (Assets/Models/Asteroids2): 6 scanned-looking rocks (OBJ), each with its own
-    // 1K albedo + normal map. Replaces the old glTF pack; stale Asteroid prefabs beyond the 6 are deleted.
+    // High-detail asteroid pack (Assets/Models/Asteroids2): 6 scanned-looking OBJ files, each with its own
+    // 1K albedo + normal map. Every source OBJ is really a CLUSTER of 2-12 separate rocks around an empty centre,
+    // so they were split (Asteroids2/Split/RockI_J.obj + _LOD1/_LOD2, and _COL = convex hull of the piece):
+    // one prefab = one rock, so its radius / collider / shots match what is seen. Stale prefabs are deleted.
+    const string SplitDir = RockDir + "/Split";
+
     static GameObject[] HighDetailRocks(out Mesh debrisMesh, out Material debrisMaterial)
     {
         var list = new List<GameObject>();
         debrisMesh = null;
         debrisMaterial = null;
         for (int i = 1; File.Exists($"{RockDir}/Rock{i}.obj"); i++)
+        for (int j = 1; i != 1 && File.Exists($"{SplitDir}/Rock{i}_{j}.obj"); j++)   // Rock1 pieces are hollow shell fragments - skipped
         {
-            Mesh mesh = RockMesh($"{RockDir}/Rock{i}.obj");
+            string piece = $"{SplitDir}/Rock{i}_{j}";
+            Mesh mesh = RockMesh($"{piece}.obj");
             if (mesh == null) continue;
-            // lower-detail versions (Blender-decimated: ~1800 and ~300 triangles)
-            Mesh lod1 = RockMesh($"{RockDir}/Rock{i}_LOD1.obj") ?? mesh;
-            Mesh lod2 = RockMesh($"{RockDir}/Rock{i}_LOD2.obj") ?? lod1;
+            // lower-detail versions (Blender-decimated) and the collision hull
+            Mesh lod1 = RockMesh($"{piece}_LOD1.obj") ?? mesh;
+            Mesh lod2 = RockMesh($"{piece}_LOD2.obj") ?? lod1;
+            Mesh hull = RockMesh($"{piece}_COL.obj") ?? lod1;
 
             var albedo = RockTex($"{RockDir}/Rock{i}_Albedo.png", false);
             var normal = RockTex($"{RockDir}/Rock{i}_Normal.png", true);
@@ -490,31 +498,41 @@ public static class ModelBuilder
             mat.SetFloat("_BumpScale", 1.15f);
             mat.EnableKeyword("_NORMALMAP");
             mat.enableInstancing = true;
+            // scanned meshes are not perfectly watertight - render both sides so a gap never shows the sky through a rock
+            mat.SetFloat("_Cull", 0f);
+            mat.doubleSidedGI = true;
             EditorUtility.SetDirty(mat);
 
-            var root = new GameObject("Asteroid" + i);
+            var root = new GameObject("Asteroid" + (list.Count + 1));
             var mb = mesh.bounds;
             float s = 2f / Mathf.Max(mb.size.x, Mathf.Max(mb.size.y, mb.size.z));
-            Renderer Lod(string name, Mesh m, bool shadows)
+            GameObject Child(string name)
             {
                 var child = new GameObject(name);
                 child.transform.SetParent(root.transform, false);
+                child.transform.localScale = Vector3.one * s;
+                child.transform.localPosition = -mb.center * s;
+                return child;
+            }
+            Renderer Lod(string name, Mesh m, bool shadows)
+            {
+                var child = Child(name);
                 child.AddComponent<MeshFilter>().sharedMesh = m;
                 var r = child.AddComponent<MeshRenderer>();
                 r.sharedMaterial = mat;
                 r.shadowCastingMode = shadows ? UnityEngine.Rendering.ShadowCastingMode.On : UnityEngine.Rendering.ShadowCastingMode.Off;
-                child.transform.localScale = Vector3.one * s;
-                child.transform.localPosition = -mb.center * s;
                 return r;
             }
             var r0 = Lod("Mesh", mesh, true);
             var r1 = Lod("LOD1", lod1, false);   // only the close-up mesh casts shadows
             var r2 = Lod("LOD2", lod2, false);
-            // the rock's real shape for shots and collisions (convex hull of the crude mesh, own layer)
-            var col = r2.gameObject.AddComponent<MeshCollider>();
-            col.sharedMesh = lod2;
+            // the rock's real shape for shots and collisions: convex hull of the single rock (closed, so overlap
+            // tests also catch a ship already inside it), own layer
+            var colGo = Child("Collider");
+            var col = colGo.AddComponent<MeshCollider>();
+            col.sharedMesh = hull;
             col.convex = true;
-            r2.gameObject.layer = FieldSpawnerRockLayer;
+            colGo.layer = FieldSpawnerRockLayer;
             // full detail only close up / big on screen, simplified further out, crude + no shadows far away
             var group = root.AddComponent<LODGroup>();
             group.SetLODs(new[] { new LOD(0.10f, new[] { r0 }), new LOD(0.025f, new[] { r1 }), new LOD(0.0015f, new[] { r2 }) });
@@ -524,7 +542,7 @@ public static class ModelBuilder
             list.Add(SavePrefab(root, root.name));
             if (debrisMesh == null) { debrisMesh = lod2; debrisMaterial = mat; }
         }
-        for (int i = list.Count + 1; i <= 20; i++) AssetDatabase.DeleteAsset($"{PrefabDir}/Asteroid{i}.prefab");
+        for (int i = list.Count + 1; i <= 80; i++) AssetDatabase.DeleteAsset($"{PrefabDir}/Asteroid{i}.prefab");
         return list.ToArray();
     }
 
@@ -534,7 +552,7 @@ public static class ModelBuilder
     {
         var mi = AssetImporter.GetAtPath(path) as ModelImporter;
         if (mi == null) return null;
-        bool collider = path.Contains("_LOD2");   // stretched rocks need run-time collider cooking -> readable
+        bool collider = path.Contains("_COL");    // stretched rocks need run-time collider cooking -> readable
         if (mi.materialImportMode != ModelImporterMaterialImportMode.None || mi.importNormals != ModelImporterNormals.Import || mi.isReadable != collider)
         {
             mi.isReadable = collider;
@@ -564,9 +582,119 @@ public static class ModelBuilder
         return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
     }
 
+    // ------------------------------------------------------------------ capital ship (backdrop)
+
+    // Imperial-class destroyer from the user's own Blender scene (decimated: 158k / 43k faces). Saved into
+    // Resources so the level can load it by name. Normalised: length 1 along +Z (nose forward), centred.
+    const string SdDir = "Assets/Models/StarDestroyer";
+
+    static void StarDestroyer()
+    {
+        Mesh FbxMesh(string file)
+        {
+            string path = $"{SdDir}/{file}.fbx";
+            var mi = AssetImporter.GetAtPath(path) as ModelImporter;
+            if (mi == null) return null;
+            bool readable = file.EndsWith("_LOD1");   // the game places window lights on this mesh's surface
+            if (mi.materialImportMode != ModelImporterMaterialImportMode.None || mi.importAnimation || mi.importCameras || mi.importLights || mi.isReadable != readable)
+            {
+                mi.isReadable = readable;
+                mi.materialImportMode = ModelImporterMaterialImportMode.None;
+                mi.importAnimation = false; mi.importCameras = false; mi.importLights = false;
+                mi.importNormals = ModelImporterNormals.Import;
+                mi.indexFormat = ModelImporterIndexFormat.UInt32;
+                mi.SaveAndReimport();
+            }
+            foreach (var o in AssetDatabase.LoadAllAssetsAtPath(path)) if (o is Mesh m) return m;
+            return null;
+        }
+        Mesh hi = FbxMesh("StarDestroyer"), lo = FbxMesh("StarDestroyer_LOD1");
+        if (hi == null) { Debug.LogWarning("[Lab6] Star Destroyer model missing"); return; }
+        if (lo == null) lo = hi;
+
+        Texture2D Tex(string f, bool normal, bool srgb = true)
+        {
+            string path = $"{SdDir}/{f}.png";
+            var ti = (TextureImporter)AssetImporter.GetAtPath(path);
+            var type = normal ? TextureImporterType.NormalMap : TextureImporterType.Default;
+            if (ti.textureType != type || ti.anisoLevel != 8 || ti.sRGBTexture != srgb)
+            {
+                ti.textureType = type; ti.sRGBTexture = srgb; ti.anisoLevel = 8;
+                ti.maxTextureSize = 2048; ti.textureCompression = TextureImporterCompression.Uncompressed;
+                ti.mipmapFilter = TextureImporterMipFilter.KaiserFilter;
+                ti.SaveAndReimport();
+            }
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        }
+        var mat = Lit("StarDestroyer", new Color(1f, 1f, 1.03f), 0.45f, 0.3f, Tex("SD_Albedo", false));
+        mat.SetTexture("_BumpMap", Tex("SD_Normal", true));
+        mat.SetFloat("_BumpScale", 1.6f);
+        // fine plating detail on top (the height map, tiled 6x, x2 multiply) - the hull no longer looks flat close up
+        mat.SetTexture("_DetailAlbedoMap", Tex("SD_Detail", false, false));
+        mat.SetTextureScale("_DetailAlbedoMap", Vector2.one * 6f);
+        mat.SetFloat("_DetailAlbedoMapScale", 1f);
+        mat.EnableKeyword("_DETAIL_MULX2");
+        mat.EnableKeyword("_NORMALMAP");
+        mat.SetTexture("_MetallicGlossMap", Tex("SD_MetalSmooth", false, false));
+        mat.EnableKeyword("_METALLICSPECGLOSSMAP");
+        mat.SetFloat("_Smoothness", 0.8f);
+        // the albedo tiles the hull plating - use it as a detail-sized pattern on the huge hull
+        mat.mainTextureScale = Vector2.one;
+        EditorUtility.SetDirty(mat);
+
+        // orientation: long axis -> Z, the narrow end (the nose) -> +Z
+        var b = hi.bounds;
+        var v = hi.vertices;
+        int ax = b.size.x > b.size.y ? (b.size.x > b.size.z ? 0 : 2) : (b.size.y > b.size.z ? 1 : 2);
+        float lo0 = b.min[ax], len = b.size[ax];
+        int side = ax == 0 ? 2 : 0;
+        float wMin0 = float.MaxValue, wMax0 = float.MinValue, wMin1 = float.MaxValue, wMax1 = float.MinValue;
+        foreach (var p in v)
+        {
+            float t = (p[ax] - lo0) / len;
+            if (t < 0.1f) { wMin0 = Mathf.Min(wMin0, p[side]); wMax0 = Mathf.Max(wMax0, p[side]); }
+            else if (t > 0.9f) { wMin1 = Mathf.Min(wMin1, p[side]); wMax1 = Mathf.Max(wMax1, p[side]); }
+        }
+        bool noseAtMin = (wMax0 - wMin0) < (wMax1 - wMin1);
+        Vector3 axis = Vector3.zero; axis[ax] = noseAtMin ? -1f : 1f;   // nose direction in mesh space
+        // the thinnest axis is "up" (the wedge's height)
+        int up = 0; for (int i = 1; i < 3; i++) if (i != ax && (up == ax || b.size[i] < b.size[up])) up = i;
+        if (up == ax) up = (ax + 1) % 3;
+        Vector3 upV = Vector3.zero; upV[up] = 1f;
+        // the hull's dome / bridge tower sits on the "top": more volume above the centre than below
+        float above = 0f, below = 0f;
+        foreach (var p in v) { if (p[up] > b.center[up]) above += p[up] - b.center[up]; else below += b.center[up] - p[up]; }
+        if (above < below) upV = -upV;
+        Quaternion rot = Quaternion.Inverse(Quaternion.LookRotation(axis, upV));
+
+        var root = new GameObject("StarDestroyer");
+        Renderer Part(string name, Mesh m, bool shadows)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(root.transform, false);
+            go.transform.localRotation = rot;
+            go.transform.localScale = Vector3.one / len;
+            go.transform.localPosition = rot * (-b.center / len);
+            go.AddComponent<MeshFilter>().sharedMesh = m;
+            var r = go.AddComponent<MeshRenderer>();
+            r.sharedMaterial = mat;
+            r.shadowCastingMode = shadows ? UnityEngine.Rendering.ShadowCastingMode.On : UnityEngine.Rendering.ShadowCastingMode.Off;
+            return r;
+        }
+        var r0 = Part("Hull", hi, true);
+        var r1 = Part("Hull LOD1", lo, false);
+        var g = root.AddComponent<LODGroup>();
+        g.SetLODs(new[] { new LOD(0.35f, new[] { r0 }), new LOD(0.0005f, new[] { r1 }) });
+        g.RecalculateBounds();
+        Directory.CreateDirectory("Assets/Resources");
+        PrefabUtility.SaveAsPrefabAsset(root, "Assets/Resources/Lab6_StarDestroyer.prefab");
+        Object.DestroyImmediate(root);
+    }
+
     // ------------------------------------------------------------------ weapons
 
-    static GameObject Laser()
+    [MenuItem("Lab6/Rebuild Laser Prefab")]
+    public static GameObject Laser()
     {
         // A soft bolt instead of glowing boxes: three crossed quads around the flight axis (it looks round from
         // any angle) with a texture that is brightest along the centre line, falls off smoothly to the sides and
@@ -575,13 +703,17 @@ public static class ModelBuilder
         var root = new GameObject("Laser");
         var quad = BuiltIn(PrimitiveType.Quad);
         var bolt = FxTex("Assets/Art/FX/LaserBolt.png");
-        var core = Glow("Laser", new Color(10f, 2.2f, 1.8f), bolt);
-        var halo = Glow("LaserHalo", new Color(2.2f, 0.16f, 0.1f), bolt);
+        // three layers: a thin white-hot core with a pink edge, a saturated red glow around it and a wide, faint
+        // red bloom halo (blaster bolts read as red light, not as a red stick)
+        var core = Glow("Laser", new Color(16f, 4.2f, 3.6f), bolt);
+        var glow = Glow("LaserGlow", new Color(5f, 0.35f, 0.22f), bolt);
+        var halo = Glow("LaserHalo", new Color(1.1f, 0.05f, 0.03f), bolt);
         for (int i = 0; i < 3; i++)
         {
             var rot = (Quaternion.Euler(0f, 0f, i * 60f) * Quaternion.Euler(90f, 0f, 0f)).eulerAngles;   // quad's +Y = flight direction
-            Part("Beam", root.transform, quad, core, Vector3.zero, rot, new Vector3(0.16f, 3.2f, 1f));
-            Part("Halo", root.transform, quad, halo, new Vector3(0f, 0f, -0.2f), rot, new Vector3(0.75f, 4.2f, 1f));
+            Part("Beam", root.transform, quad, core, Vector3.zero, rot, new Vector3(0.11f, 3.4f, 1f));
+            Part("Glow", root.transform, quad, glow, new Vector3(0f, 0f, -0.15f), rot, new Vector3(0.42f, 3.9f, 1f));
+            Part("Halo", root.transform, quad, halo, new Vector3(0f, 0f, -0.3f), rot, new Vector3(1.5f, 5.2f, 1f));
         }
         return SavePrefab(root, "Laser");
     }
@@ -758,8 +890,11 @@ public static class ModelBuilder
 
     public static readonly string[] PlanetNames = { "Forest", "GasGiant", "Desert", "Ice", "Lava", "City" };
 
+    static Mesh planetSphere;
+
     static GameObject[] Planets()
     {
+        planetSphere = null;
         var list = new GameObject[PlanetNames.Length];
         for (int i = 0; i < PlanetNames.Length; i++) list[i] = BuildPlanet(PlanetNames[i]);
         return list;
@@ -774,25 +909,80 @@ public static class ModelBuilder
         ti.alphaIsTransparency = alpha;
         ti.wrapModeU = clampU ? TextureWrapMode.Clamp : TextureWrapMode.Repeat;
         ti.wrapModeV = TextureWrapMode.Clamp;
-        ti.maxTextureSize = 2048;
+        ti.maxTextureSize = clampU ? 1024 : 4096;   // the maps are 4096 x 2048 - the planet fills a good part of the view
         ti.mipmapEnabled = true;
+        ti.anisoLevel = 8;
         ti.textureCompression = TextureImporterCompression.CompressedHQ;
         ti.SaveAndReimport();
         return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
     }
 
-    static Material PlanetSurface(string name, Texture2D albedo, Texture2D normal, Texture2D emission, Color emissionHdr)
+    // surface lit only by the level's star (Lab6/Planet - see the shader for why not URP Lit)
+    static Material PlanetSurface(string name, Texture2D albedo, Texture2D normal, Texture2D emission, Color emissionHdr, Color rim)
     {
-        var m = Lit("Planet_" + name, Color.white, 0.08f, 0f, albedo, emission != null ? emissionHdr : (Color?)null);
-        if (normal != null)
-        {
-            m.SetTexture("_BumpMap", normal);
-            m.SetFloat("_BumpScale", 1f);
-            m.EnableKeyword("_NORMALMAP");
-        }
-        else m.DisableKeyword("_NORMALMAP");
-        if (emission != null) m.SetTexture("_EmissionMap", emission);
+        var m = LoadOrCreate("Planet_" + name, Shader.Find("Lab6/Planet"));
+        m.SetTexture("_BaseMap", albedo);
+        m.SetColor("_BaseColor", Color.white);
+        m.SetTexture("_BumpMap", normal);
+        m.SetFloat("_BumpScale", 1f);
+        m.SetTexture("_EmissionMap", emission);
+        m.SetColor("_EmissionColor", emission != null ? emissionHdr : Color.black);
+        m.SetFloat("_NightOnly", name == "Lava" ? 0.55f : 1f);   // lava glows on the day side too, city lights only at night
+        m.SetFloat("_Smoothness", name == "Forest" || name == "Ice" ? 0.25f : 0.06f);
+        m.SetColor("_RimColor", rim * 0.35f);
         EditorUtility.SetDirty(m);
+        return m;
+    }
+
+    static Material PlanetClouds(string name, Texture2D tex)
+    {
+        var m = LoadOrCreate(name, Shader.Find("Lab6/PlanetClouds"));
+        m.SetTexture("_BaseMap", tex);
+        m.SetColor("_BaseColor", Color.white);
+        EditorUtility.SetDirty(m);
+        return m;
+    }
+
+    static Material PlanetAir(string name, Color hdr)
+    {
+        var m = LoadOrCreate(name, Shader.Find("Lab6/PlanetAtmosphere"));
+        m.SetColor("_Color", hdr);
+        EditorUtility.SetDirty(m);
+        return m;
+    }
+
+    // smooth UV sphere (radius 0.5 like Unity's built-in one, which has only 768 triangles - a visibly polygonal
+    // edge on a planet this size). Equirectangular UVs with a seam column, tangents for the normal maps.
+    static Mesh PlanetSphere(int lon = 256, int lat = 128)
+    {
+        var v = new List<Vector3>();
+        var n = new List<Vector3>();
+        var uv = new List<Vector2>();
+        var t = new List<int>();
+        for (int y = 0; y <= lat; y++)
+        {
+            float th = Mathf.PI * y / lat;                 // 0 = north pole
+            for (int x = 0; x <= lon; x++)
+            {
+                float ph = 2f * Mathf.PI * x / lon;
+                var d = new Vector3(-Mathf.Sin(th) * Mathf.Cos(ph), Mathf.Cos(th), -Mathf.Sin(th) * Mathf.Sin(ph));
+                v.Add(d * 0.5f); n.Add(d); uv.Add(new Vector2((float)x / lon, 1f - (float)y / lat));
+            }
+        }
+        int row = lon + 1;
+        for (int y = 0; y < lat; y++)
+            for (int x = 0; x < lon; x++)
+            {
+                int a = y * row + x, b = a + row;
+                t.AddRange(new[] { a, a + 1, b, a + 1, b + 1, b });
+            }
+        var m = new Mesh { indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+        m.SetVertices(v);
+        m.SetNormals(n);
+        m.SetUVs(0, uv);
+        m.SetTriangles(t, 0);
+        m.RecalculateTangents();
+        m.RecalculateBounds();
         return m;
     }
 
@@ -859,23 +1049,23 @@ public static class ModelBuilder
             _ => new Color(0.7f, 0.75f, 0.9f),
         };
 
-        var sphere = BuiltIn(PrimitiveType.Sphere);
+        var sphere = planetSphere != null ? planetSphere : (planetSphere = SaveMesh(PlanetSphere(), "PlanetSphere"));
         var root = new GameObject("Planet_" + name);
-        var body = Part("Body", root.transform, sphere, PlanetSurface(name, albedo, normal, emission, emissionHdr),
+        var body = Part("Body", root.transform, sphere, PlanetSurface(name, albedo, normal, emission, emissionHdr, atmosphere),
                         Vector3.zero, new Vector3(0f, 0f, 12f), Vector3.one * 900f);
         body.AddComponent<Spinner>().speed = new Vector3(0f, 0.6f, 0f);
         body.GetComponent<Spinner>().bob = 0f;
         var clouds = PlanetTex(name + "_Clouds", false, true);
         if (clouds != null)
         {
-            var c = Part("Clouds", root.transform, sphere, Transparent("Planet_" + name + "_Clouds", clouds, Color.white, false),
+            var c = Part("Clouds", root.transform, sphere, PlanetClouds("Planet_" + name + "_Clouds", clouds),
                          Vector3.zero, new Vector3(0f, 40f, 12f), Vector3.one * 912f);
             var sp = c.AddComponent<Spinner>();
             sp.speed = new Vector3(0f, 1.1f, 0f);
             sp.bob = 0f;
         }
-        Part("Atmosphere", root.transform, sphere, Glow("Planet_" + name + "_Atmosphere", atmosphere, null, 3.5f),
-             Vector3.zero, Vector3.zero, Vector3.one * 940f);
+        Part("Atmosphere", root.transform, sphere, PlanetAir("Planet_" + name + "_Atmosphere", atmosphere),
+             Vector3.zero, Vector3.zero, Vector3.one * 916f);   // thin air: just above the clouds (912)
         if (name == "GasGiant")
         {
             var ringTex = PlanetTex("GasRing", false, true, true);

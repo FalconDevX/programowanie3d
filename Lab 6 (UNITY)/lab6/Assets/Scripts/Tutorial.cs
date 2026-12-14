@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
-using UnityEngine.Rendering.Universal;
 using UnityEngine.UI;
 
 // Training mission (menu > TRAINING): a blue hologram of the squadron's flight officer in the bottom-right corner
@@ -165,9 +164,7 @@ public class Tutorial : MonoBehaviour
         cam.farClipPlane = 1000f;
         rt = new RenderTexture(512, 704, 24, RenderTextureFormat.ARGB32) { name = "Hologram RT", antiAliasing = 4 };
         cam.targetTexture = rt;
-        var data = cam.GetUniversalAdditionalCameraData();
-        data.renderPostProcessing = false;
-        data.renderShadows = false;
+        Lab6Render.PlainCamera(cam);   // no post-processing, shadows, haze or light shafts in the hologram's picture
         cam.aspect = 512f / 704f;
         float size = Mathf.Max(b.size.y, b.size.x / cam.aspect) * 1.2f;   // room for the head's sway / nods
         float dist = size * 0.5f / Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad);
@@ -410,7 +407,7 @@ public class Tutorial : MonoBehaviour
         img.texture = rt;
         img.raycastTarget = false;
         // additive: the render texture's black background disappears completely, the hologram is pure light
-        var add = Resources.Load<Shader>("Pilot/HoloBeam");
+        var add = Resources.Load<Shader>("Pilot/HoloUI");
         if (add != null) img.material = new Material(add) { name = "Hologram UI" };
         holoImage = img.rectTransform;
 

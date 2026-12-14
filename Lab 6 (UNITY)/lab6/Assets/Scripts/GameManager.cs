@@ -20,6 +20,7 @@ public class GameManager : MonoBehaviour
     public GameObject[] planetPrefabs;     // background planets, one per level (see LevelDefinition.planet)
     Transform planet;
     Vector3 planetOffset;
+    const float PlanetDistance = 2.5f;
 
     [Header("HUD")]
     public RectTransform canvasRect;
@@ -60,6 +61,8 @@ public class GameManager : MonoBehaviour
     TunnelWall tunnelWall;
     float raceTime, startDist;
     const float GateRadius = 12f;
+    const float GatePass = 10.5f;        // the level ends only when you fly through the ring (its inner radius)
+    float lastShipZ = float.NegativeInfinity;
     RectTransform bMarker, bArrow;
     Text bLabel;
     RectTransform leadMarker, lockMarker, heatFill;
@@ -101,6 +104,14 @@ public class GameManager : MonoBehaviour
             planet = Instantiate(planetPrefabs[Mathf.Clamp(level.planet, 0, planetPrefabs.Length - 1)]).transform;
             planetOffset = level.planetOffset;
             planet.localScale *= level.planetScale;
+            if (!level.shattered)
+            {
+                // far behind the field and much bigger: ~1.6x the old size on screen, its near side ~2 km away
+                // (well past the rocks), with room for the Imperial fleet beside / behind it
+                planetOffset *= PlanetDistance;
+                planet.localScale *= PlanetDistance * 1.6f;
+                cam.farClipPlane = 14000f;
+            }
             planet.position = chaseCamera.transform.position + planetOffset;
             if (level.shattered)
                 ShatteredPlanet.Create(planet, field.asteroidPrefabs, Effects.I != null ? Effects.I.particleMaterial : null,
@@ -121,6 +132,8 @@ public class GameManager : MonoBehaviour
         if (Effects.I != null) Effects.SpaceDust(chaseCamera.transform, Effects.I.particleMaterial);
         // teal haze, back-lit field, light shafts, sun glare (amount depends on the quality setting)
         Atmosphere.Create(level, sun, chaseCamera.transform, player, Effects.I != null ? Effects.I.particleMaterial : null);
+        if (level.destroyers) CapitalShips.Create(cam.transform, planet != null ? planetOffset : new Vector3(700f, -260f, 1500f) * PlanetDistance,
+                                                  planet != null ? planet.lossyScale.x : 1f, Effects.I != null ? Effects.I.particleMaterial : null);
         // level 1 is the training run: the flight officer's hologram explains the controls
         if (GameState.tutorial) Tutorial.Create(this, player, field, canvasRect, distanceText.font);
 
@@ -129,7 +142,7 @@ public class GameManager : MonoBehaviour
         CreateGateMarker();
         CreateLeadMarker();
         CreateNitroBar();
-        tunnelWall = TunnelWall.Create(player, field, Effects.I != null ? Effects.I.particleMaterial : null);
+        // (no tunnel wall any more - free flight)
 
         levelText.text = GameState.tutorial ? "TRAINING  ·  FLIGHT SCHOOL" : $"LEVEL {GameState.level + 1}/{Levels.All.Length}  ·  {level.name}";
         ShowPanel(pausePanel, false);
@@ -210,8 +223,12 @@ public class GameManager : MonoBehaviour
         if (State == GameStateKind.Playing)
         {
             raceTime += Time.deltaTime;
-            // the tube funnels into the gate on a level; in training (no tube) you have to fly through it
-            if ((player.transform.position - gatePos).magnitude < GateRadius || (!GameState.tutorial && player.Z >= gatePos.z)) Complete();   // the tube funnels into the gate
+            // free flight: through the gate, or past it close by (crossing its plane within GatePass of its centre);
+            // in training you have to fly through it
+            Vector3 pp = player.transform.position;
+            bool crossed = !float.IsInfinity(lastShipZ) && (lastShipZ - gatePos.z) * (pp.z - gatePos.z) <= 0f && lastShipZ != pp.z && new Vector2(pp.x - gatePos.x, pp.y - gatePos.y).magnitude < GatePass;
+            lastShipZ = pp.z;
+            if (crossed) Complete();
         }
 
         // warning at the edge of the asteroid field
@@ -232,70 +249,105 @@ public class GameManager : MonoBehaviour
     }
 
     // red arrows on the screen edge pointing at enemies that are off-screen (or behind)
+    // Enemy fighter icons:
+    //  - on screen: corner brackets around the TIE (they tighten as it closes in), a small TIE silhouette
+    //    above it and the distance below; chasers (hunting you) pulse
+    //  - off screen / behind: at the screen edge a TIE silhouette with a chevron pointing the way + distance
     void UpdateThreatArrows()
     {
         bool show = State == GameStateKind.Playing;
         int used = 0;
         if (show)
         {
-            const float margin = 60f;
+            const float margin = 70f;
             Vector2 centre = new Vector2(Screen.width, Screen.height) * 0.5f;
+            float ui = canvasRect.rect.width / Mathf.Max(1f, Screen.width);   // screen px -> canvas units
             foreach (var e in field.Enemies)
             {
                 if (e == null) continue;
                 Vector3 sp = cam.WorldToScreenPoint(e.transform.position);
                 bool behind = sp.z < 0f;
-                if (!behind && sp.x > margin && sp.x < Screen.width - margin && sp.y > margin && sp.y < Screen.height - margin) continue;
-                if (behind) sp = new Vector3(Screen.width - sp.x, Screen.height - sp.y, 0f);
-                Vector2 dir = (Vector2)sp - centre;
-                if (dir.sqrMagnitude < 1f) dir = Vector2.down;
-                float k = Mathf.Min((centre.x - margin) / Mathf.Max(1e-3f, Mathf.Abs(dir.x)), (centre.y - margin) / Mathf.Max(1e-3f, Mathf.Abs(dir.y)));
-                Vector2 edge = centre + dir * k;
-                var arrow = ThreatArrow(used++);
-                arrow.gameObject.SetActive(true);
-                if (RectTransformUtility.ScreenPointToLocalPointInRectangle(canvasRect, edge, null, out Vector2 local))
-                    arrow.anchoredPosition = local;
-                float ang = Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg;
-                var glyph = arrow.GetChild(0) as RectTransform;
-                glyph.localRotation = Quaternion.Euler(0f, 0f, ang);
+                bool onScreen = !behind && sp.x > margin && sp.x < Screen.width - margin && sp.y > margin && sp.y < Screen.height - margin;
                 float d = (e.transform.position - player.transform.position).magnitude;
-                var label = arrow.GetChild(1).GetComponent<Text>();
+                float near = Mathf.InverseLerp(400f, 40f, d);
+                float pulse = e.Hunting ? 0.7f + 0.3f * Mathf.Sin(Time.time * 8f) : 1f;
+                Color col = new Color(Danger.r, Danger.g, Danger.b, Mathf.Lerp(0.6f, 1f, near) * pulse);
+
+                var m = ThreatArrow(used++);
+                m.gameObject.SetActive(true);
+                var brackets = m.GetChild(0) as RectTransform;
+                var icon = m.GetChild(1) as RectTransform;
+                var chevron = m.GetChild(2) as RectTransform;
+                var label = m.GetChild(3).GetComponent<Text>();
                 label.text = $"{d:0} m";
-                label.rectTransform.anchoredPosition = -dir.normalized * 38f;
-                // closer = bigger and brighter; chasers pulse
-                float near = Mathf.InverseLerp(350f, 40f, d);
-                arrow.localScale = Vector3.one * Mathf.Lerp(0.8f, 1.25f, near);
-                var g = glyph.GetComponent<Text>();
-                float pulse = e.Hunting ? 0.75f + 0.25f * Mathf.Sin(Time.time * 8f) : 1f;
-                g.color = new Color(Danger.r, Danger.g, Danger.b, Mathf.Lerp(0.55f, 1f, near) * pulse);
+                brackets.gameObject.SetActive(onScreen);
+                chevron.gameObject.SetActive(!onScreen);
+                foreach (var g in m.GetComponentsInChildren<Graphic>()) g.color = g == label ? new Color(1f, 0.62f, 0.55f, col.a * 0.9f) : col;
+
+                Vector2 at;
+                if (onScreen)
+                {
+                    at = sp;
+                    // bracket size ~ the fighter's size on screen (with a minimum)
+                    float px = e.radius * 2.6f / Mathf.Max(1f, sp.z) * Screen.height / (2f * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad));
+                    float size = Mathf.Clamp(px * ui, 34f, 140f);
+                    brackets.sizeDelta = Vector2.one * size;
+                    brackets.localRotation = Quaternion.identity;
+                    icon.anchoredPosition = new Vector2(0f, size * 0.5f + 16f);
+                    icon.sizeDelta = Vector2.one * 26f;
+                    label.rectTransform.anchoredPosition = new Vector2(0f, -size * 0.5f - 14f);
+                    m.localScale = Vector3.one;
+                }
+                else
+                {
+                    if (behind) sp = new Vector3(Screen.width - sp.x, Screen.height - sp.y, 0f);
+                    Vector2 dir = (Vector2)sp - centre;
+                    if (dir.sqrMagnitude < 1f) dir = Vector2.down;
+                    float k = Mathf.Min((centre.x - margin) / Mathf.Max(1e-3f, Mathf.Abs(dir.x)), (centre.y - margin) / Mathf.Max(1e-3f, Mathf.Abs(dir.y)));
+                    at = centre + dir * k;
+                    Vector2 n = dir.normalized;
+                    chevron.anchoredPosition = n * 30f;
+                    chevron.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(n.y, n.x) * Mathf.Rad2Deg - 90f);
+                    icon.anchoredPosition = Vector2.zero;
+                    icon.sizeDelta = Vector2.one * 40f;
+                    label.rectTransform.anchoredPosition = -n * 36f;
+                    m.localScale = Vector3.one * Mathf.Lerp(0.85f, 1.2f, near);
+                }
+                if (RectTransformUtility.ScreenPointToLocalPointInRectangle(canvasRect, at, null, out Vector2 local))
+                    m.anchoredPosition = local;
             }
         }
         for (int i = used; i < threatArrows.Count; i++) threatArrows[i].gameObject.SetActive(false);
     }
 
+    static Sprite tieSprite, bracketSprite, chevronSprite;
+
     RectTransform ThreatArrow(int i)
     {
+        if (tieSprite == null) { tieSprite = HudIcons.Tie(); bracketSprite = HudIcons.Brackets(); chevronSprite = HudIcons.Chevron(); }
         while (threatArrows.Count <= i)
         {
-            var root = new GameObject("Threat Arrow", typeof(RectTransform)).GetComponent<RectTransform>();
+            var root = new GameObject("Enemy Icon", typeof(RectTransform)).GetComponent<RectTransform>();
             root.SetParent(canvasRect, false);
             root.sizeDelta = new Vector2(60f, 60f);
-            var glyph = new GameObject("Glyph", typeof(RectTransform)).AddComponent<Text>();
-            glyph.rectTransform.SetParent(root, false);
-            glyph.rectTransform.sizeDelta = new Vector2(60f, 60f);
-            glyph.font = distanceText.font;
-            glyph.fontSize = 54;
-            glyph.fontStyle = FontStyle.Bold;
-            glyph.text = ">";
-            glyph.alignment = TextAnchor.MiddleCenter;
-            glyph.raycastTarget = false;
+            Image Img(string name, Sprite sp, float size)
+            {
+                var im = new GameObject(name, typeof(RectTransform)).AddComponent<Image>();
+                im.rectTransform.SetParent(root, false);
+                im.rectTransform.sizeDelta = Vector2.one * size;
+                im.sprite = sp;
+                im.raycastTarget = false;
+                return im;
+            }
+            Img("Brackets", bracketSprite, 60f).type = Image.Type.Sliced;
+            Img("TIE", tieSprite, 30f).preserveAspect = true;
+            Img("Chevron", chevronSprite, 22f);
             var label = new GameObject("Distance", typeof(RectTransform)).AddComponent<Text>();
             label.rectTransform.SetParent(root, false);
             label.rectTransform.sizeDelta = new Vector2(120f, 30f);
             label.font = distanceText.font;
-            label.fontSize = 20;
+            label.fontSize = 18;
             label.alignment = TextAnchor.MiddleCenter;
-            label.color = new Color(1f, 0.6f, 0.55f, 0.9f);
             label.horizontalOverflow = HorizontalWrapMode.Overflow;
             label.raycastTarget = false;
             threatArrows.Add(root);
@@ -502,6 +554,18 @@ public class GameManager : MonoBehaviour
         chaseCamera.Shake(1.2f);
         vignetteAlpha = 0.85f;
         if (SoundManager.I) SoundManager.Play(SoundManager.I.hit, 1f);
+        if (player.shields <= 0) PlayerDestroyed();
+    }
+
+    // a Star Destroyer's turbolaser: two shields at once, a heavy jolt
+    public void PlayerHitHard(Vector3 where)
+    {
+        if (!player.TakeHit()) return;
+        player.shields = Mathf.Max(0, player.shields - 1);
+        chaseCamera.Shake(2.2f);
+        vignetteAlpha = 1f;
+        Effects.HitSparks(where, new Color(0.5f, 1f, 0.5f));
+        if (SoundManager.I) { SoundManager.Play(SoundManager.I.hit, 1f); SoundManager.Play(SoundManager.I.explosion, 0.7f, 0.8f); }
         if (player.shields <= 0) PlayerDestroyed();
     }
 

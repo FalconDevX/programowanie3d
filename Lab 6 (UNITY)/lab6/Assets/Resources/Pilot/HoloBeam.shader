@@ -1,5 +1,5 @@
 // Additive light for the hologram projector (beam cones, base glow) - rendered into the hologram's render
-// texture. Also used by the HUD image that shows that texture: additive, so black is fully transparent.
+// texture by its own camera. HDRP version (the HUD image showing that texture uses Lab6/HoloUI).
 Shader "Lab6/HoloBeam"
 {
     Properties
@@ -10,17 +10,20 @@ Shader "Lab6/HoloBeam"
     }
     SubShader
     {
-        Tags { "Queue" = "Transparent" "RenderType" = "Transparent" "IgnoreProjector" = "True" "PreviewType" = "Plane" }
+        Tags { "Queue" = "Transparent" "RenderType" = "Transparent" "IgnoreProjector" = "True" "PreviewType" = "Plane" "RenderPipeline" = "HDRenderPipeline" }
         Blend One One
         ZWrite Off
         ZTest [_ZTest]
         Cull Off
         Pass
         {
+            Name "ForwardOnly"
+            Tags { "LightMode" = "ForwardOnly" }
             HLSLPROGRAM
+            #pragma target 4.5
             #pragma vertex vert
             #pragma fragment frag
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "../../Shaders/Lab6HD.hlsl"
             TEXTURE2D(_MainTex); SAMPLER(sampler_MainTex);
             CBUFFER_START(UnityPerMaterial)
                 float4 _MainTex_ST;
@@ -32,7 +35,7 @@ Shader "Lab6/HoloBeam"
             {
                 V o;
                 o.pos = TransformObjectToHClip(a.pos.xyz);
-                o.uv = TRANSFORM_TEX(a.uv, _MainTex);
+                o.uv = a.uv * _MainTex_ST.xy + _MainTex_ST.zw;
                 o.col = a.col;
                 return o;
             }

@@ -34,19 +34,19 @@ public class Effects : MonoBehaviour
         fire = CreateSystem("Fire", 900, true);
         sparks = CreateSystem("Sparks", 1200, true);
         smoke = CreateSystem("Smoke", 500, true);
-        debris = CreateSystem("Debris", 400, false);
+        debris = CreateSystem("Debris", 1500, false);
         flash = CreateSystem("Flash", 60, true);
         shockwave = CreateSystem("Shockwave", 40, true);
         embers = CreateSystem("Embers", 800, true);
         // sun-lit, alpha-blended rock dust (Resources/Lab6_Dust, made by RealismSetup); additive fallback
         var dustMat = Resources.Load<Material>("Lab6_Dust");
-        dust = CreateSystem("Dust", 700, dustMat == null);
+        dust = CreateSystem("Dust", 2500, dustMat == null);
         if (dustMat != null) dust.GetComponent<ParticleSystemRenderer>().material = dustMat;
         var dc = dust.colorOverLifetime;
         dc.enabled = true;
         var gdust = new Gradient();
         gdust.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
-                      new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(0.6f, 0.08f), new GradientAlphaKey(0.35f, 0.5f), new GradientAlphaKey(0f, 1f) });
+                      new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(0.92f, 0.06f), new GradientAlphaKey(0.7f, 0.55f), new GradientAlphaKey(0f, 1f) });
         dc.color = gdust;
         var dsz = dust.sizeOverLifetime;
         dsz.enabled = true;
@@ -65,6 +65,7 @@ public class Effects : MonoBehaviour
         fire.GetComponent<ParticleSystemRenderer>().material = fireMat;
         flash.GetComponent<ParticleSystemRenderer>().material = flashMat;
         shockwave.GetComponent<ParticleSystemRenderer>().material = ringMat;
+        shockwave.GetComponent<ParticleSystemRenderer>().maxParticleSize = 4f;   // the torpedo's wave may fill the whole view
 
         // flash: blinding core that fades almost instantly
         var flc = flash.colorOverLifetime;
@@ -107,8 +108,7 @@ public class Effects : MonoBehaviour
         {
             var lgo = new GameObject("Blast Light " + i);
             lgo.transform.SetParent(transform, false);
-            var l = lgo.AddComponent<Light>();
-            l.type = LightType.Point;
+            var l = Lab6Render.AddLight(lgo, LightType.Point);
             l.shadows = LightShadows.None;
             l.enabled = false;
             lights[i].light = l;
@@ -216,11 +216,11 @@ public class Effects : MonoBehaviour
         b.light.transform.position = pos;
         b.light.range = range;
         b.light.color = color;
-        b.light.intensity = intensity;
+        b.light.intensity = Lab6Render.Lux(intensity);
         b.light.enabled = true;
         b.t = 0f;
         b.life = life;
-        b.peak = intensity;
+        b.peak = Lab6Render.Lux(intensity);
     }
 
     // the closer the blast, the harder the camera shakes
@@ -377,14 +377,32 @@ public class Effects : MonoBehaviour
         I.ShakeFrom(pos, 0.5f * scale);
     }
 
-    public static void Explosion(Vector3 pos, float scale, bool withDebris = true, Vector3 drift = default)
+    // A broken rock leaves a big, slowly spreading cloud of sun-lit dust that hangs in space for several seconds
+    // before it thins out, plus a spray of fine grit (r = the rock's radius).
+    public static void RockDust(Vector3 pos, float r)
+    {
+        if (!Ready()) return;
+        float s = Mathf.Clamp(r, 0.8f, 14f);
+        float amount = Mathf.Pow(s, 1.4f);   // a big rock leaves far more rubble than a small one
+        Color c = new Color(0.6f, 0.56f, 0.52f);
+        // inner dense core + outer wide veil (thick, hardly see-through at first)
+        Emit(I.dust, pos, Mathf.RoundToInt(12 + 7 * amount), new Vector2(0.5f, 2.5f) * Mathf.Sqrt(s), new Vector2(1.2f, 2.4f) * s,
+             new Vector2(5f, 9f), c, Vector3.zero);
+        Emit(I.dust, pos, Mathf.RoundToInt(6 + 3 * amount), new Vector2(2f, 5f) * Mathf.Sqrt(s), new Vector2(2.2f, 3.8f) * s,
+             new Vector2(6f, 11f), c * 0.9f, Vector3.zero);
+        // rubble: lots of small grit flung out, scaled with the rock
+        Emit(I.debris, pos, Mathf.RoundToInt(40 + 22 * amount), new Vector2(3f, 15f) * Mathf.Sqrt(s), new Vector2(0.05f, 0.2f) * Mathf.Sqrt(s),
+             new Vector2(3f, 6f), Color.white, Vector3.zero);
+    }
+
+    public static void Explosion(Vector3 pos, float scale, bool withDebris = true, Vector3 drift = default, bool ring = true)
     {
         if (!Ready()) return;
         Vector3 d = drift * 0.5f;
 
         EmitFixed(I.flash, pos, 7f * scale, 0.14f, Color.white, d);
         EmitFixed(I.flash, pos, 16f * scale, 0.22f, new Color(1f, 0.55f, 0.25f, 0.5f), d);
-        EmitFixed(I.shockwave, pos, 18f * scale, 0.55f, new Color(1f, 0.8f, 0.55f), d);
+        if (ring) EmitFixed(I.shockwave, pos, 18f * scale, 0.55f, new Color(1f, 0.8f, 0.55f), d);
         I.FlashLight(pos, 22f * scale + 10f, 10f * scale, new Color(1f, 0.62f, 0.3f), 0.55f);
 
         // rendered fireball flipbook (fire -> smoke) as the main body, a few procedural flames for the hot core
@@ -420,13 +438,20 @@ public class Effects : MonoBehaviour
         var blue = new Color(0.6f, 0.8f, 1f);
         EmitFixed(I.flash, pos, radius * 1.4f, 0.2f, Color.white, Vector3.zero);
         EmitFixed(I.flash, pos, radius * 3f, 0.35f, new Color(0.5f, 0.7f, 1f, 0.6f), Vector3.zero);
-        EmitFixed(I.shockwave, pos, radius * 2.6f, 0.7f, blue, Vector3.zero);
-        EmitFixed(I.shockwave, pos, radius * 4.2f, 1.0f, new Color(0.45f, 0.65f, 1f, 0.6f), Vector3.zero);
+        // (the expanding shockwave sphere itself: FieldSpawner.Shockwave / Lab6/Shockwave)
         I.FlashLight(pos, radius * 5f, 22f, new Color(0.65f, 0.8f, 1f), 0.8f);
         Emit(I.fire, pos, 60, new Vector2(radius * 0.8f, radius * 1.6f), new Vector2(2f, 5f), new Vector2(0.3f, 0.8f), blue, Vector3.zero);
         Emit(I.sparks, pos, 140, new Vector2(30f, 80f), new Vector2(0.1f, 0.28f), new Vector2(0.4f, 1.1f), new Color(0.7f, 0.9f, 1f), Vector3.zero);
         Emit(I.embers, pos, 60, new Vector2(8f, 22f), new Vector2(0.12f, 0.3f), new Vector2(1.5f, 3.5f), new Color(0.75f, 0.9f, 1f), Vector3.zero);
-        Explosion(pos, 2.2f, false);
+        Explosion(pos, 2.2f, false, default, ring: false);   // (no second, orange ring)
+    }
+
+    // blaster muzzle flash: a short red-white burst at the cannon tip (one light per volley is enough)
+    public static void MuzzleFlash(Vector3 pos, bool light)
+    {
+        if (!Ready()) return;
+        EmitFixed(I.flash, pos, 1.6f, 0.06f, new Color(1f, 0.25f, 0.18f, 0.9f), Vector3.zero);
+        if (light) I.FlashLight(pos, 18f, 5f, new Color(1f, 0.2f, 0.12f), 0.07f);
     }
 
     public static void HitSparks(Vector3 pos, Color color)
@@ -486,28 +511,76 @@ public class Effects : MonoBehaviour
         return ps;
     }
 
+    // slowly tumbling sun-lit grains close to the ship (visible at any speed, glint towards the star)
+    static void Motes(Transform camera)
+    {
+        var src = Resources.Load<Material>("Lab6_Dust");
+        if (src == null) return;
+        var go = new GameObject("Space Motes");
+        go.transform.SetParent(camera, false);
+        go.transform.localPosition = new Vector3(0f, 0f, 25f);
+        var ps = go.AddComponent<ParticleSystem>();
+        ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        var m = ps.main;
+        m.loop = true;
+        m.simulationSpace = ParticleSystemSimulationSpace.World;
+        m.startLifetime = new ParticleSystem.MinMaxCurve(5f, 9f);
+        m.startSpeed = new ParticleSystem.MinMaxCurve(0f, 0.6f);
+        m.startSize = new ParticleSystem.MinMaxCurve(0.15f, 0.6f);
+        m.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+        m.startColor = new ParticleSystem.MinMaxGradient(new Color(0.8f, 0.8f, 0.8f, 0.35f), new Color(1f, 1f, 1f, 0.8f));
+        m.maxParticles = 1500;
+        var e = ps.emission;
+        e.rateOverTime = 60f;
+        e.rateOverDistance = 4f;
+        var sh = ps.shape;
+        sh.shapeType = ParticleSystemShapeType.Box;
+        sh.scale = new Vector3(60f, 36f, 70f);
+        var col = ps.colorOverLifetime;
+        col.enabled = true;
+        var g = new Gradient();
+        g.SetKeys(new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+                  new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.2f), new GradientAlphaKey(1f, 0.8f), new GradientAlphaKey(0f, 1f) });
+        col.color = g;
+        var rot = ps.rotationOverLifetime;
+        rot.enabled = true;
+        rot.z = new ParticleSystem.MinMaxCurve(-1f, 1f);
+        var r = go.GetComponent<ParticleSystemRenderer>();
+        var mat = new Material(src) { name = "Motes" };
+        mat.SetFloat("_FogAmount", 0.5f);
+        mat.EnableKeyword("_FADING_ON");
+        mat.SetVector("_CameraFadeParams", new Vector4(1.5f, 1f / 4f, 0f, 0f));
+        r.material = mat;
+        r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        r.receiveShadows = false;
+        ps.Play();
+        ps.Simulate(8f, true, true);
+        ps.Play();
+    }
+
     // Space dust attached to the camera - streaks that show the speed
     public static ParticleSystem SpaceDust(Transform camera, Material mat)
     {
         var go = new GameObject("Space Dust");
         go.transform.SetParent(camera, false);
-        go.transform.localPosition = new Vector3(0f, 0f, 90f);
+        go.transform.localPosition = new Vector3(0f, 0f, 55f);
         var ps = go.AddComponent<ParticleSystem>();
         ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         var m = ps.main;
         m.loop = true;
-        m.startLifetime = 3.5f;
+        m.startLifetime = 4f;
         m.startSpeed = 0f;
-        m.startSize = new ParticleSystem.MinMaxCurve(0.05f, 0.12f);
-        m.startColor = new Color(0.75f, 0.8f, 1f, 0.6f);
-        m.maxParticles = 3000;
+        m.startSize = new ParticleSystem.MinMaxCurve(0.05f, 0.16f);
+        m.startColor = new ParticleSystem.MinMaxGradient(new Color(0.75f, 0.82f, 1f, 0.55f), new Color(1f, 0.95f, 0.85f, 0.9f));
+        m.maxParticles = 6000;
         m.simulationSpace = ParticleSystemSimulationSpace.World;
         var e = ps.emission;
         e.rateOverTime = 0f;
-        e.rateOverDistance = 7f;
+        e.rateOverTime = 120f;         // some dust is there even when you hover
+        e.rateOverDistance = 16f;
         var sh = ps.shape;
         sh.shapeType = ParticleSystemShapeType.Box;
-        sh.scale = new Vector3(90f, 55f, 20f);
+        sh.scale = new Vector3(80f, 50f, 110f);   // all around and ahead of the ship, not only in a wall far ahead
         var col = ps.colorOverLifetime;
         col.enabled = true;
         var g = new Gradient();
@@ -521,6 +594,9 @@ public class Effects : MonoBehaviour
         r.velocityScale = 0f;
         r.lengthScale = 1f;
         ps.Play();
+        ps.Simulate(4f, true, true);
+        ps.Play();
+        Motes(camera);
         return ps;
     }
 }

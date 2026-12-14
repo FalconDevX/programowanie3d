@@ -101,9 +101,9 @@ public static class RealismSetup
             if (m == null) continue;
             m.SetTexture("_MainTex", milkyWay);
             m.SetColor("_Tint", tints[i - 1]);
-            m.SetFloat("_Exposure", 1.1f);
-            m.SetFloat("_StarDensity", 0.08f);     // the photo already has real stars - only a few extra sparkles
-            m.SetFloat("_StarBrightness", 4f);
+            m.SetFloat("_Exposure", 1.6f);
+            m.SetFloat("_StarDensity", 0.22f);     // the photo has real stars - plus crisp shader stars on top
+            m.SetFloat("_StarBrightness", 6f);
             EditorUtility.SetDirty(m);
         }
     }
@@ -433,7 +433,7 @@ public static class RealismSetup
             // only really bright things glow (sun, engines, lasers) - the bright haze no longer blooms
             // across the whole picture and softens it
             b.threshold.Override(1.05f);
-            b.intensity.Override(0.85f);
+            b.intensity.Override(1.0f);
             b.scatter.Override(0.62f);
         }
         foreach (var c in p.components) EditorUtility.SetDirty(c);

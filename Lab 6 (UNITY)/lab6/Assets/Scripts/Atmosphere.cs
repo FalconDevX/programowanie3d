@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
-using UnityEngine.Rendering.Universal;
 
 // The look of the asteroid field: a cold teal haze in which distant rocks dissolve, a strong sun shining
 // through the field from ahead (back-lit rocks with bright rims, dark cool shadow sides), a soft glare around
@@ -17,6 +16,7 @@ public class Atmosphere : MonoBehaviour
     Color SunLight = new Color(0.86f, 0.97f, 1f);
     bool warm;              // custom (warm, golden) palette instead of the teal one
     Color rayColor = new Color(0.55f, 0.85f, 0.95f);
+    Color Star = Color.white;   // this system's star colour (LevelDefinition.sunColor)
     Transform flare;        // star-shaped lens flare on the sun (warm levels)
 
     Light sun, fill;
@@ -35,12 +35,8 @@ public class Atmosphere : MonoBehaviour
     float rayStrength;
     Camera viewCam;
     ParticleSystem mist;
+    static readonly int PlanetSunDirId = Shader.PropertyToID("_PlanetSunDir"), PlanetSunColorId = Shader.PropertyToID("_PlanetSunColor");
     static readonly int GodRaySun = Shader.PropertyToID("_GodRaySun"), GodRayColor = Shader.PropertyToID("_GodRayColor");
-
-    // defaults of the render pipeline asset (restored when leaving ULTRA)
-    static int baseMsaa = -1;
-    static float baseShadowDistance;
-    static int baseShadowRes, baseCascades;
 
     public static Atmosphere Create(LevelDefinition level, Light sun, Transform cam, PlayerShip player, Material glow)
     {
@@ -57,7 +53,11 @@ public class Atmosphere : MonoBehaviour
     void Setup()
     {
         mpb = new MaterialPropertyBlock();
-        Color tint = Color.Lerp(Color.white, level.sunColor, 0.25f);
+        // every system has its own star: its colour drives the sunlight, the glare, the light shafts and the planets
+        Star = level.sunColor;
+        Color tint = Color.Lerp(Color.white, Star, 0.75f);
+        Color fogTint = Color.Lerp(Color.white, Star, 0.3f);
+        rayColor = Color.Lerp(rayColor, Star, 0.7f);
         warm = level.haze.a > 0f;
         if (warm)
         {
@@ -65,40 +65,45 @@ public class Atmosphere : MonoBehaviour
             SunLight = level.light;
             rayColor = new Color(1f, 0.8f, 0.5f);
             tint = Color.white;
+            fogTint = Color.white;
         }
         if (level.sunDir.sqrMagnitude > 0f) SunDir = level.sunDir.normalized;
 
         // ---- fog: rocks fade into the haze with distance (also hides the streaming edge of the field)
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.ExponentialSquared;
-        RenderSettings.fogColor = Haze * tint * (warm ? 1f : 0.7f);
+        // dark haze: distant rocks sink into black space (the sky stays black, not grey-teal)
+        RenderSettings.fogColor = Haze * fogTint * (warm ? 0.35f : 0.2f);
         // a longer view distance thins the haze, so the extra rocks out there are actually visible
         RenderSettings.fogDensity = (level.fog > 0f ? level.fog : 0.0034f) / Settings.ViewMultiplier;
 
         // ---- cool ambient: shadow sides stay readable but dark and blue-green
         RenderSettings.ambientMode = AmbientMode.Trilight;
-        RenderSettings.ambientSkyColor = warm ? new Color(0.1f, 0.085f, 0.065f) : new Color(0.30f, 0.42f, 0.47f);
-        RenderSettings.ambientEquatorColor = warm ? new Color(0.055f, 0.045f, 0.035f) : new Color(0.17f, 0.24f, 0.27f);
-        RenderSettings.ambientGroundColor = warm ? new Color(0.05f, 0.04f, 0.035f) : new Color(0.07f, 0.09f, 0.11f);
-        RenderSettings.ambientIntensity = 1f;
+        RenderSettings.ambientSkyColor = warm ? new Color(0.34f, 0.27f, 0.2f) : new Color(0.30f, 0.42f, 0.47f);
+        RenderSettings.ambientEquatorColor = warm ? new Color(0.24f, 0.19f, 0.14f) : new Color(0.17f, 0.24f, 0.27f);
+        RenderSettings.ambientGroundColor = warm ? new Color(0.16f, 0.13f, 0.1f) : new Color(0.07f, 0.09f, 0.11f);
+        RenderSettings.ambientIntensity = 0.75f;   // more contrast: darker shadow sides
 
         // ---- key light: the sun ahead, shining back towards the ship
         if (sun != null)
         {
             sun.transform.rotation = Quaternion.LookRotation(-SunDir, Vector3.up);
             sun.color = SunLight * tint;
-            sun.intensity = warm ? 3.6f : 3.2f;
+            sun.lightUnit = LightUnit.Lux;
+            sun.intensity = Lab6Render.Lux(warm ? 3.6f : 3.2f);
             sun.shadows = LightShadows.Soft;
             sun.shadowStrength = 0.85f;
             RenderSettings.sun = sun;
         }
+        // background planets (Lab6/Planet shaders) are lit only by this star - one side bright, the other dark
+        Shader.SetGlobalVector(PlanetSunDirId, SunDir);
+        Shader.SetGlobalColor(PlanetSunColorId, SunLight * tint * (warm ? 1.9f : 1.6f));
         // ---- fill: a weak teal light from behind the ship, so the faces you see aren't pitch black
-        fill = new GameObject("Fill Light").AddComponent<Light>();
+        fill = Lab6Render.AddLight(new GameObject("Fill Light"), LightType.Directional);
         fill.transform.SetParent(transform, false);
-        fill.type = LightType.Directional;
         fill.transform.rotation = Quaternion.LookRotation(new Vector3(0.3f, -0.2f, 1f), Vector3.up);
         fill.color = warm ? new Color(0.55f, 0.45f, 0.35f) : new Color(0.45f, 0.75f, 0.85f);
-        fill.intensity = warm ? 0.12f : 0.45f;
+        fill.intensity = Lab6Render.Lux(warm ? 0.55f : 0.45f);   // shadow sides must not melt into the brown haze (rocks looked 'cut')
         fill.shadows = LightShadows.None;
 
         if (glow != null)
@@ -129,7 +134,7 @@ public class Atmosphere : MonoBehaviour
     void OnDestroy()
     {
         Settings.Changed -= ApplyQuality;
-        SetPipeline(false);
+        Lab6Render.SetUltra(false, null);
         Shader.SetGlobalVector(GodRaySun, Vector4.zero);
     }
 
@@ -147,36 +152,88 @@ public class Atmosphere : MonoBehaviour
         for (int i = 0; i < rays.Count; i++) rays[i].gameObject.SetActive(i < count);
         for (int i = 0; i < count; i++) Respawn(i, true);
 
-        if (glare != null) glare.localScale = Vector3.one * (ultra ? 1500f : 1000f);
+        if (glare != null) glare.localScale = Vector3.one * (ultra ? 1100f : 800f);
         if (dust != null)
         {
             var e = dust.emission;
             e.rateOverDistance = dustBaseRate * (ultra ? 2.4f : q == 2 ? 1.4f : 1f);
         }
         if (sun != null) sun.shadows = q >= 1 ? LightShadows.Soft : LightShadows.None;
-        SetPipeline(ultra);
+        Lab6Render.SetUltra(ultra, sun);
     }
 
-    static void SetPipeline(bool ultra)
+    ParticleSystem grit;
+    float gritTry;
+
+    // small real rock chips tumbling through the field around the ship (3D mesh particles with the rocks'
+    // own material - lit and shaded like the asteroids, so they read as debris, not as sprites)
+    void Grit()
     {
-        if (!(GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp)) return;
-        if (baseMsaa < 0)
-        {
-            baseMsaa = urp.msaaSampleCount; baseShadowDistance = urp.shadowDistance;
-            baseShadowRes = urp.mainLightShadowmapResolution; baseCascades = urp.shadowCascadeCount;
-        }
-        urp.msaaSampleCount = ultra ? 4 : baseMsaa;
-        urp.shadowDistance = ultra ? Mathf.Max(baseShadowDistance, 220f) : baseShadowDistance;
-        // sharper, steadier rock self-shadowing on ULTRA
-        urp.mainLightShadowmapResolution = ultra ? Mathf.Max(baseShadowRes, 4096) : baseShadowRes;
-        urp.shadowCascadeCount = ultra ? Mathf.Max(baseCascades, 4) : baseCascades;
+        if (grit != null || Time.time < gritTry || cam == null) return;
+        gritTry = Time.time + 1f;
+        var rock = FindAnyObjectByType<Asteroid>();
+        if (rock == null) return;
+        MeshFilter best = null;
+        foreach (var mf in rock.GetComponentsInChildren<MeshFilter>(true))
+            if (mf.sharedMesh != null && (best == null || mf.sharedMesh.vertexCount < best.sharedMesh.vertexCount)) best = mf;
+        if (best == null) return;
+        var mat = best.GetComponent<Renderer>().sharedMaterial;
+        var go = new GameObject("Rock Grit");
+        go.transform.SetParent(cam, false);
+        go.transform.localPosition = new Vector3(0f, 0f, 45f);
+        var ps = go.AddComponent<ParticleSystem>();
+        ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        var m = ps.main;
+        m.simulationSpace = ParticleSystemSimulationSpace.World;
+        m.startLifetime = new ParticleSystem.MinMaxCurve(6f, 10f);
+        m.startSpeed = new ParticleSystem.MinMaxCurve(0f, 1.2f);
+        m.startSize3D = false;
+        m.startSize = new ParticleSystem.MinMaxCurve(0.06f, 0.45f);
+        m.startRotation3D = true;
+        m.startRotationX = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+        m.startRotationY = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+        m.startRotationZ = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+        m.maxParticles = 900;
+        var e = ps.emission;
+        e.rateOverTime = 70f;
+        e.rateOverDistance = 5f;
+        var sh = ps.shape;
+        sh.shapeType = ParticleSystemShapeType.Box;
+        sh.scale = new Vector3(90f, 55f, 120f);
+        var sz = ps.sizeOverLifetime;   // grow in / shrink out instead of popping
+        sz.enabled = true;
+        sz.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(new Keyframe(0f, 0f), new Keyframe(0.12f, 1f), new Keyframe(0.88f, 1f), new Keyframe(1f, 0f)));
+        var rot = ps.rotationOverLifetime;
+        rot.enabled = true;
+        rot.separateAxes = true;
+        rot.x = new ParticleSystem.MinMaxCurve(-1.5f, 1.5f);
+        rot.y = new ParticleSystem.MinMaxCurve(-1.5f, 1.5f);
+        rot.z = new ParticleSystem.MinMaxCurve(-1.5f, 1.5f);
+        var r = go.GetComponent<ParticleSystemRenderer>();
+        r.renderMode = ParticleSystemRenderMode.Mesh;
+        r.mesh = best.sharedMesh;
+        r.alignment = ParticleSystemRenderSpace.Local;
+        r.material = mat;
+        r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        r.receiveShadows = true;
+        ps.Play();
+        ps.Simulate(8f, true, true);
+        ps.Play();
+        grit = ps;
     }
 
     void LateUpdate()
     {
         if (cam == null) return;
+        Grit();
         Vector3 c = cam.position;
-        if (hazeSphere != null) hazeSphere.position = c;
+        if (hazeSphere != null)
+        {
+            hazeSphere.position = c;
+            // just inside the far clip plane, behind everything else (the background planet included - with the
+            // sphere in front of its far parts the haze lit only the planet's limb: a second, ringed disc)
+            if (viewCam != null) hazeSphere.localScale = Vector3.one * viewCam.farClipPlane * 0.92f;
+        }
         if (glare != null)
         {
             glare.position = c + SunDir * 1800f;
@@ -194,12 +251,18 @@ public class Atmosphere : MonoBehaviour
             Vector3 vp = viewCam.WorldToViewportPoint(c + SunDir * 1000f);
             float onScreen = vp.z > 0f ? Mathf.Clamp01(1.6f - Mathf.Max(Mathf.Abs(vp.x - 0.5f), Mathf.Abs(vp.y - 0.5f)) * 2f) : 0f;
             Shader.SetGlobalVector(GodRaySun, new Vector4(vp.x, vp.y, rayStrength * onScreen * (warm ? 1.4f : 1f), 0.975f));
-            Shader.SetGlobalColor(GodRayColor, warm ? new Color(1f, 0.78f, 0.5f) : new Color(0.75f, 0.92f, 1f));
+            Shader.SetGlobalColor(GodRayColor, warm ? new Color(1f, 0.78f, 0.5f) : Color.Lerp(new Color(0.75f, 0.92f, 1f), Star, 0.8f));
         }
         if (mist != null)
         {
             var mt = mist.transform;
-            mt.position = c + cam.forward * 230f;
+            mt.position = c + cam.forward * 234f;
+            mt.rotation = Quaternion.LookRotation(cam.forward);
+        }
+        if (mistNear != null)
+        {
+            var mt = mistNear.transform;
+            mt.position = c + cam.forward * 143f;
             mt.rotation = Quaternion.LookRotation(cam.forward);
         }
 
@@ -237,31 +300,44 @@ public class Atmosphere : MonoBehaviour
 
     // patches of thin mist drifting in the field: big soft puffs (depth-softened so they don't cut into rocks,
     // fading out near the camera), tinted like the level's haze
+    // Two layers of sun-lit dust haze drifting between the rocks: a far one of big banks, and a near one of
+    // smaller wisps the ship flies through (parallax - you feel the depth). Amount follows the quality setting.
     void Mist()
     {
+        int q = Settings.Quality;
+        float amount = q >= 3 ? 1.8f : q == 2 ? 1.5f : q == 1 ? 1.1f : 0.7f;
+        mist = MistLayer("Mist", new Vector2(50f, 150f), new Vector3(600f, 340f, 380f), 220, 11f * amount, new Vector2(0.12f, 0.26f));
+        mistNear = MistLayer("Mist Near", new Vector2(12f, 40f), new Vector3(220f, 130f, 230f), 220, 20f * amount, new Vector2(0.1f, 0.26f));
+    }
+
+    ParticleSystem mistNear;
+
+    ParticleSystem MistLayer(string name, Vector2 size, Vector3 box, int max, float rate, Vector2 alpha)
+    {
         var src = Resources.Load<Material>("Lab6_Dust");
-        if (src == null || cam == null) return;
-        var go = new GameObject("Mist");
+        if (src == null || cam == null) return null;
+        var go = new GameObject(name);
         go.transform.SetParent(transform, false);
-        go.transform.position = cam.position + cam.forward * 230f;
+        go.transform.position = cam.position + cam.forward * box.z * 0.65f;
         go.transform.rotation = Quaternion.LookRotation(cam.forward);
-        mist = go.AddComponent<ParticleSystem>();
+        var mist = go.AddComponent<ParticleSystem>();
         mist.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         var main = mist.main;
         main.simulationSpace = ParticleSystemSimulationSpace.World;
         main.startLifetime = new ParticleSystem.MinMaxCurve(14f, 22f);
-        main.startSpeed = 0f;
-        main.startSize = new ParticleSystem.MinMaxCurve(45f, 140f);
+        main.startSpeed = new ParticleSystem.MinMaxCurve(0f, 1.5f);   // a slow drift
+        main.startSize = new ParticleSystem.MinMaxCurve(size.x, size.y);
         main.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
-        Color tint = warm ? new Color(0.75f, 0.58f, 0.38f) : new Color(0.55f, 0.75f, 0.82f);
-        main.startColor = new ParticleSystem.MinMaxGradient(new Color(tint.r, tint.g, tint.b, 0.05f), new Color(tint.r, tint.g, tint.b, 0.12f));
-        main.maxParticles = 70;
+        // the mist takes on this system's star colour
+        Color tint = warm ? new Color(0.75f, 0.58f, 0.38f) : Color.Lerp(new Color(0.55f, 0.75f, 0.82f), Star, 0.45f);
+        main.startColor = new ParticleSystem.MinMaxGradient(new Color(tint.r, tint.g, tint.b, alpha.x), new Color(tint.r, tint.g, tint.b, alpha.y));
+        main.maxParticles = max;
         main.prewarm = false;
         var em = mist.emission;
-        em.rateOverTime = 3f;
+        em.rateOverTime = rate;
         var sh = mist.shape;
         sh.shapeType = ParticleSystemShapeType.Box;
-        sh.scale = new Vector3(520f, 300f, 340f);
+        sh.scale = box;
         var col = mist.colorOverLifetime;
         col.enabled = true;
         var g = new Gradient();
@@ -273,10 +349,14 @@ public class Atmosphere : MonoBehaviour
         rot.z = new ParticleSystem.MinMaxCurve(-0.05f, 0.05f);
         var r = go.GetComponent<ParticleSystemRenderer>();
         var m = new Material(src) { name = "Mist" };
+        var wisp = Resources.Load<Texture2D>("Lab6_MistWisp");   // wispy, domain-warped noise (HdrpMigration.MistTexture)
+        if (wisp != null) m.SetTexture("_BaseMap", wisp);
+        m.SetFloat("_FogAmount", 0.35f);   // the distance haze is nearly black now - it would swallow the mist
         // soft particles (no hard lines where a puff meets a rock) and camera fade (no flat card in your face)
         m.EnableKeyword("_SOFTPARTICLES_ON");
         m.SetFloat("_SoftParticlesEnabled", 1f);
-        m.SetVector("_SoftParticleFadeParams", new Vector4(0f, 1f / 25f, 0f, 0f));
+        // short soft-fade range: in the dense field every puff has a rock within 25 m, so a long range hid them all
+        m.SetVector("_SoftParticleFadeParams", new Vector4(0f, 1f / 4f, 0f, 0f));
         m.EnableKeyword("_FADING_ON");
         m.SetFloat("_CameraFadingEnabled", 1f);
         m.SetVector("_CameraFadeParams", new Vector4(8f, 1f / 60f, 0f, 0f));
@@ -289,6 +369,7 @@ public class Atmosphere : MonoBehaviour
         // start with mist already scattered around
         mist.Simulate(12f, true, true);
         mist.Play();
+        return mist;
     }
 
     // ---- pieces
@@ -357,7 +438,7 @@ public class Atmosphere : MonoBehaviour
                 var d = new Vector3(Mathf.Sin(th) * Mathf.Cos(ph), Mathf.Cos(th), Mathf.Sin(th) * Mathf.Sin(ph));
                 v.Add(d);
                 float s = Mathf.Max(0f, Vector3.Dot(d, SunDir));
-                float k = 0.32f + 0.35f * Mathf.Pow(s, 2f) + 1.2f * Mathf.Pow(s, 12f);
+                float k = 0.02f + 0.18f * Mathf.Pow(s, 2f) + 1.0f * Mathf.Pow(s, 12f);   // black space, a glow only around the star
                 col.Add(new Color(1f, 1f, 1f, k));
                 if (i < Lon && j < Lat)
                 {
@@ -387,6 +468,8 @@ public class Atmosphere : MonoBehaviour
         return go.transform;
     }
 
+    static Color Opaque(Color c) { c.a = 1f; return c; }
+
     // bright glare around the sun (a camera-facing quad far away along the sun direction)
     Transform Glare()
     {
@@ -398,7 +481,8 @@ public class Atmosphere : MonoBehaviour
             {
                 float u = x / (S - 1f) * 2f - 1f, w = y / (S - 1f) * 2f - 1f;
                 float r = Mathf.Sqrt(u * u + w * w);
-                float c = Mathf.Exp(-r * r * 40f) * 2.5f + Mathf.Exp(-r * r * 6f) * 0.5f + Mathf.Exp(-r * 4f) * 0.15f;
+                // a star, not a disc: small hot core, soft falloff (the wide pale term read as a second planet / moon)
+                float c = Mathf.Exp(-r * r * 160f) * 3f + Mathf.Exp(-r * r * 25f) * 0.25f + Mathf.Exp(-r * 6f) * 0.08f;
                 c *= Mathf.Clamp01((1f - r) * 4f);
                 px[y * S + x] = new Color(c, c, c, 1f);
             }
@@ -411,7 +495,7 @@ public class Atmosphere : MonoBehaviour
         var rr = go.AddComponent<MeshRenderer>();
         var mat = new Material(glow) { name = "Sun Glare", renderQueue = 2950 };
         mat.mainTexture = tex;
-        mat.SetColor("_Color", warm ? new Color(1.7f, 1.35f, 0.9f, 1f) : new Color(1.2f, 1.45f, 1.5f, 1f));
+        mat.SetColor("_Color", warm ? new Color(1.7f, 1.35f, 0.9f, 1f) : Opaque(Color.Lerp(new Color(0.8f, 0.97f, 1f), Star, 0.85f) * 1.5f));
         if (mat.HasProperty("_Fresnel")) mat.SetFloat("_Fresnel", 0f);
         rr.sharedMaterial = mat;
         rr.shadowCastingMode = ShadowCastingMode.Off;

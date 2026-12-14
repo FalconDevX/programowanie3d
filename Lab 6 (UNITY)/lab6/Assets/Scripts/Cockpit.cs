@@ -46,6 +46,7 @@ public class Cockpit : MonoBehaviour
         for (int i = 0; i < displayGraphics.Length; i++) displayBase[i] = displayGraphics[i] ? displayGraphics[i].color : Color.white;
         if (shakeRoot) shakeRest = shakeRoot.localPosition;
         RemoveRedLamps();
+        CanopyGlass.Attach(transform, pilotEye);   // worn, scratched glass (ULTRA)
     }
 
     // The red lamps (their glow sprites and the model's own red lamp meshes) were distracting - switch them off
@@ -93,6 +94,7 @@ public class Cockpit : MonoBehaviour
 
     void Update()
     {
+        if (mpb == null) mpb = new MaterialPropertyBlock();   // (lost on a script reload during play)
         float t = Time.unscaledTime;
         float hit = Mathf.Clamp01(1f - (t - hitTime) / hitDuration);
 

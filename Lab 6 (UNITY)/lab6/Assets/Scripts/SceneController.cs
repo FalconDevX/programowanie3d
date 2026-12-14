@@ -8,7 +8,7 @@ public class SceneController : MonoBehaviour
     // Start the game from the highest unlocked level
     public void StartGame()
     {
-        GameState.level = Levels.Unlocked - 1;
+        GameState.level = Levels.Progress - 1;   // real progress, not the "unlock all" setting
         GameState.tutorial = false;
         SceneManager.LoadScene(1);
     }

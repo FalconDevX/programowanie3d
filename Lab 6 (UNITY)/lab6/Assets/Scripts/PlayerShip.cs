@@ -26,26 +26,26 @@ public class PlayerShip : MonoBehaviour
     [HideInInspector] public float baseSpeed = 30f;   // cruise speed of the level
     public float throttleFactor = 1.4f;    // W
     public float boostFactor = 2.1f;       // Shift (afterburner)
-    public float brakeFactor = 0.45f;      // S
-    public float pitchRate = 95f;          // deg/s at full stick deflection (cruise speed)
-    public float yawRate = 80f;
-    public float rollRate = 210f;
+    public float brakeFactor = 0.8f;       // S (the minimum speed: braking only eases off)
+    public float pitchRate = 125f;          // deg/s at full stick deflection (cruise speed)
+    public float yawRate = 105f;
+    public float rollRate = 260f;
     public float stickRecentre = 1.3f;     // how fast the virtual stick drifts back to the centre
     public float aimDistance = 80f;        // distance of the aiming point shown by the crosshair
     public float assistAngle = 3f;         // lasers bend towards the lead marker when it is this close (degrees)
-    public float maxTurnAngle = 35f;       // the nose never points further than this from the route (+Z)
+    public float maxTurnAngle = 45f;       // the nose never points further than this from the route (+Z)
     public float nitroBurnTime = 3.5f;     // seconds of Shift a full nitro bar lasts
     public float nitroPerCrystal = 0.12f;  // a chain of 5 crystals = 60 % of the bar
 
     public void AddNitro(float amount) => boostEnergy = Mathf.Min(1f, boostEnergy + amount);
 
     [Header("Weapons")]
-    public float fireInterval = 0.11f;
-    public float laserSpeed = 260f;
+    public float fireInterval = 0.07f;      // volley every 0.14 s (~7 per second)
+    public float laserSpeed = 340f;
     public float laserLifetime = 1.4f;
-    public float torpedoSpeed = 140f;
+    public float torpedoSpeed = 210f;
     public float torpedoInterval = 0.8f;
-    public float torpedoBlastRadius = 11f;
+    public float torpedoBlastRadius = 14f;
 
     [HideInInspector] public bool controlsEnabled;
     [HideInInspector] public int shields = 3;
@@ -58,8 +58,8 @@ public class PlayerShip : MonoBehaviour
     [Header("Missiles / heat")]
     public float lockTime = 0.9f;          // seconds an enemy must stay near the reticle to lock
     public float lockAngle = 14f;
-    public float heatPerVolley = 0.045f;   // ~22 volleys (~2.5 s of fire) to overheat
-    public float coolRate = 0.4f;          // per second when not firing
+    public float heatPerVolley = 0.0115f;  // ~43 volleys (~6 s of continuous fire) to overheat
+    public float coolRate = 0.5f;          // per second when not firing
     public EnemyFighter LockTarget { get; private set; }
     public float LockProgress { get; private set; }
     public bool Locked => LockTarget != null && LockProgress >= 1f;
@@ -97,6 +97,8 @@ public class PlayerShip : MonoBehaviour
     readonly Stack<Transform> laserPool = new Stack<Transform>();
 
     AudioLowPassFilter engineFilter;
+    AudioSource cabin;          // engine drone heard inside the cockpit (Resources/Audio/CockpitAmbience, looped)
+    bool inCockpit;
 
     void Awake()
     {
@@ -111,6 +113,18 @@ public class PlayerShip : MonoBehaviour
     void Start()
     {
         if (engine != null) engine.Play();
+        var clip = Resources.Load<AudioClip>("Audio/CockpitAmbience");
+        if (clip != null)
+        {
+            cabin = gameObject.AddComponent<AudioSource>();
+            cabin.clip = clip;
+            cabin.loop = true;
+            cabin.spatialBlend = 0f;
+            cabin.playOnAwake = false;
+            cabin.volume = 0f;
+            cabin.time = Random.Range(0f, clip.length * 0.9f);
+            cabin.Play();
+        }
     }
 
     public void SetView(bool fromCockpit)
@@ -120,6 +134,7 @@ public class PlayerShip : MonoBehaviour
         if (cockpit != null) cockpit.gameObject.SetActive(fromCockpit);
         // in the cockpit the engine is a deep rumble through the hull
         if (engineFilter != null) engineFilter.cutoffFrequency = fromCockpit ? 700f : 22000f;
+        inCockpit = fromCockpit;
     }
 
     void Update()
@@ -130,6 +145,12 @@ public class PlayerShip : MonoBehaviour
         if (engine != null)
         {
             engine.volume = destroyed ? 0f : 0.35f * Settings.SfxVolume;
+            if (cabin != null)
+            {
+                float cabinVol = destroyed || !inCockpit ? 0f : 0.55f * Settings.SfxVolume;
+                cabin.volume = Mathf.MoveTowards(cabin.volume, cabinVol, Time.unscaledDeltaTime * 0.8f);
+                cabin.pitch = 0.92f + speed / 400f + (Boosting ? 0.06f : 0f);
+            }
             engine.pitch = 0.8f + speed / 100f + Mathf.Abs(angVel.y) * 0.002f + (Boosting ? 0.15f : 0f);
         }
         if (destroyed)
@@ -193,8 +214,15 @@ public class PlayerShip : MonoBehaviour
         velocity = Vector3.Lerp(velocity, want, 1f - Mathf.Exp(-(Boosting ? 1.6f : 3.4f) * dt));
         transform.position += (velocity + knock) * dt;
         knock = Vector3.Lerp(knock, Vector3.zero, 1f - Mathf.Exp(-3f * dt));
-        KeepInTunnelPosition();
-        AtBoundary = false;   // the tube is invisible - no "boundary" warning, it just gently steers you back
+        KeepInTunnelPosition();   // no-op: free flight (the tube is switched off)
+        // the edge of the asteroid field is an invisible, impassable wall - you slide along it
+        if (field != null)
+        {
+            Vector3 wp = transform.position;
+            if (field.ClampToWalls(ref wp, ref velocity)) { transform.position = wp; field.ClampToWalls(ref wp, ref knock); }
+        }
+        // free flight - but tell the pilot when they leave the asteroid field (the pre-built map) behind
+        AtBoundary = field != null && field.OutsideMap(transform.position);
 
         // visual bank into yaw turns (on top of the real roll)
         bank = Mathf.Lerp(bank, -s.x * 28f * agility, 1f - Mathf.Exp(-5f * dt));
@@ -317,14 +345,34 @@ public class PlayerShip : MonoBehaviour
         Vector3 aimPoint = transform.position + aim * dist;
         for (int i = 0; i < cannons.Length; i++)
         {
-            var t = laserPool.Count > 0 ? laserPool.Pop() : Instantiate(laserPrefab).transform;
+            Transform t;
+            if (laserPool.Count > 0) t = laserPool.Pop();
+            else
+            {
+                t = Instantiate(laserPrefab).transform;
+                if (i % 2 == 0) AddBoltLight(t.gameObject, new Color(1f, 0.18f, 0.12f));   // every other bolt lights up the rocks it passes
+            }
             t.gameObject.SetActive(true);
             Vector3 v = LaserDirection(cannons[i].position, aimPoint) * laserSpeed + velocity;
             // the bolt mesh is centred on its pivot - push it forward by half its length so its tail sits in the muzzle
             t.SetPositionAndRotation(cannons[i].position + v.normalized * 1.9f, Quaternion.LookRotation(v));
             shots.Add(new Shot { t = t, v = v, life = laserLifetime });
         }
-        if (SoundManager.I) SoundManager.Play(SoundManager.I.laser, 0.35f, Random.Range(0.95f, 1.08f));
+        for (int i = 0; i < cannons.Length; i++) Effects.MuzzleFlash(cannons[i].position, i == 0);
+        if (SoundManager.I) SoundManager.Play(SoundManager.I.laser, 0.75f, Random.Range(0.95f, 1.08f));
+    }
+
+    // a small coloured point light travelling with a bolt: the bolt lights the rocks and the hull as it passes
+    public static void AddBoltLight(GameObject bolt, Color color)
+    {
+        if (bolt.GetComponentInChildren<Light>(true) != null) return;
+        var go = new GameObject("Bolt Light");
+        go.transform.SetParent(bolt.transform, false);
+        var l = Lab6Render.AddLight(go, LightType.Point);
+        l.color = color;
+        l.range = 14f;
+        l.intensity = Lab6Render.Lux(6f);
+        l.shadows = LightShadows.None;
     }
 
     // towards the aim point, or slightly bent towards an enemy's lead marker when the aim is already close to it
@@ -471,6 +519,7 @@ public class PlayerShip : MonoBehaviour
         foreach (var l in GetComponentsInChildren<Light>(true)) l.enabled = false;
         foreach (var t in trails) if (t) t.emitting = false;
         if (engine != null) engine.Stop();
+        if (cabin != null) cabin.Stop();
     }
 
     // Collision points: fuselage centre and both wing tips (radii in metres)

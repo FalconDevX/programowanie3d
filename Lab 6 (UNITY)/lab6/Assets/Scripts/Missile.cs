@@ -9,7 +9,13 @@ public class Missile : MonoBehaviour
     FieldSpawner field;
     Vector3 velocity;
     float speed, age;
-    const float MaxSpeed = 190f, Accel = 150f, TurnRate = 95f, Life = 6f, ArmTime = 0.15f;
+    const float MaxSpeed = 190f, Accel = 150f, Life = 6f, ArmTime = 0.15f;
+    // gentle, physical arcs: the turn rate is limited (lower when fast - a max sideways g), it builds up and
+    // eases off smoothly instead of snapping, and the seeker loses a target that slips out of its cone
+    const float TurnSlow = 55f, TurnFast = 28f;   // deg/s at launch speed / at top speed
+    const float TurnAccel = 70f;                  // deg/s^2 - how fast the turn itself can change
+    const float SeekerCone = 60f;                 // half-angle; outside it the lock is lost
+    float turnRate;                               // current turn rate (deg/s)
 
     public void Init(FieldSpawner f, Vector3 v, EnemyFighter t)
     {
@@ -27,13 +33,25 @@ public class Missile : MonoBehaviour
         age += dt;
         speed = Mathf.Min(MaxSpeed, speed + Accel * dt);
         Vector3 dir = velocity.normalized;
-        if (target != null && age > 0.2f)
+        float wantRate = 0f;
+        Vector3 want = dir;
+        if (target != null && age > 0.25f)
         {
             Vector3 to = target.transform.position - transform.position;
             float t = Mathf.Clamp(to.magnitude / speed, 0f, 1.5f);
             Vector3 aim = target.transform.position + target.velocity * t;
-            dir = Vector3.RotateTowards(dir, (aim - transform.position).normalized, TurnRate * Mathf.Deg2Rad * dt, 0f);
+            want = (aim - transform.position).normalized;
+            float off = Vector3.Angle(dir, want);
+            if (off > SeekerCone) target = null;   // slipped out of the seeker's view - flies on straight
+            else
+            {
+                float maxRate = Mathf.Lerp(TurnSlow, TurnFast, Mathf.InverseLerp(60f, MaxSpeed, speed));
+                // proportional: big error -> full rate, small error -> gentle correction (no zig-zag at the end)
+                wantRate = Mathf.Min(maxRate, off * 2.2f);
+            }
         }
+        turnRate = Mathf.MoveTowards(turnRate, wantRate, TurnAccel * dt);
+        if (turnRate > 0f) dir = Vector3.RotateTowards(dir, want, turnRate * Mathf.Deg2Rad * dt, 0f);
         velocity = dir * speed;
         Vector3 a = transform.position, b = a + velocity * dt;
         if (age > ArmTime && field != null && field.MissileSweep(a, b, out Vector3 hit)) { Explode(hit); return; }

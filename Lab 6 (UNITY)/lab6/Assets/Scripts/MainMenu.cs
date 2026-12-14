@@ -149,7 +149,7 @@ public class MainMenu : MonoBehaviour
             float best = Levels.BestTime(i);
             bestScores[i].text = ok ? (best > 0f ? $"BEST  {Levels.FormatTime(best)}" : "NO RECORD YET") : "LOCKED";
         }
-        if (playLabel) playLabel.text = unlocked > 1 ? "CONTINUE" : "PLAY";
+        if (playLabel) playLabel.text = Levels.Progress > 1 ? "CONTINUE" : "PLAY";
     }
 
     // clicking the button that opened a panel closes it again

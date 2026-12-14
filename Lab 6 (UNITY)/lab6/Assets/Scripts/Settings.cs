@@ -23,6 +23,8 @@ public static class Settings
     public static bool InvertY { get => PlayerPrefs.GetInt("set_invert_y", 0) == 1; set { PlayerPrefs.SetInt("set_invert_y", value ? 1 : 0); Apply(); } }
     public static bool CockpitView { get => PlayerPrefs.GetInt("set_cockpit", 0) == 1; set { PlayerPrefs.SetInt("set_cockpit", value ? 1 : 0); Apply(); } }
     public static bool ShowFps { get => PlayerPrefs.GetInt("set_fps", 0) == 1; set { PlayerPrefs.SetInt("set_fps", value ? 1 : 0); Apply(); } }
+    // every level can be picked in the menu (the earned progress itself is kept - switching it off restores it)
+    public static bool UnlockAll { get => PlayerPrefs.GetInt("set_unlock_all", 0) == 1; set { PlayerPrefs.SetInt("set_unlock_all", value ? 1 : 0); Apply(); } }
 
     static void SetFloat(string key, float v)
     {
@@ -32,7 +34,7 @@ public static class Settings
 
     public static void ResetDefaults()
     {
-        foreach (var k in new[] { "set_master", "set_music", "set_sfx", "set_sensitivity", "set_quality", "set_invert_y", "set_fps", "set_cockpit", "set_view" })
+        foreach (var k in new[] { "set_master", "set_music", "set_sfx", "set_sensitivity", "set_quality", "set_invert_y", "set_fps", "set_cockpit", "set_view", "set_unlock_all" })
             PlayerPrefs.DeleteKey(k);
         cachedView = -1;
         Fullscreen = false;
@@ -43,6 +45,10 @@ public static class Settings
         AudioListener.volume = MasterVolume;
         int unityLevel = Quality >= 2 ? QualitySettings.names.Length - 1 : 0;
         if (QualitySettings.GetQualityLevel() != unityLevel) QualitySettings.SetQualityLevel(unityLevel, true);
+        // the whole field exists from the start now - view distance = how far the rocks keep their detail / stay drawn
+        QualitySettings.lodBias = (Quality >= 2 ? 2f : 1f) * ViewMultiplier;
+        // sharp textures at grazing angles (rock surfaces, the destroyers' hull plating)
+        QualitySettings.anisotropicFiltering = Quality >= 2 ? AnisotropicFiltering.ForceEnable : AnisotropicFiltering.Enable;
         if (screen)
         {
             if (Fullscreen)

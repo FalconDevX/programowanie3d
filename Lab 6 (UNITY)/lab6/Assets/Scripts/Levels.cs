@@ -18,6 +18,7 @@ public class LevelDefinition
     public Vector3 planetOffset;  // planet position relative to the camera
     public float planetScale = 1f;
     public bool shattered;        // the planet is broken open: glowing core, chunks and debris flying off it
+    public bool destroyers;       // an Imperial fleet (Star Destroyers) cruises alongside the route
 
     // look of the level (alpha 0 / zero vector = the default teal back-lit field, see Atmosphere)
     public Color haze;            // fog / sky haze colour
@@ -31,26 +32,31 @@ public static class Levels
     public static readonly LevelDefinition[] All =
     {
         new LevelDefinition { name = "LAUNCH ORBIT", description = "A sparse field to warm up.",
-            length = 1400, speed = 32, density = 8, minRadius = 0.8f, maxRadius = 2.2f, sky = 0, skyRotation = 0,
-            sunColor = new Color(1f, 0.95f, 0.88f), planet = 0, planetOffset = new Vector3(-750f, -220f, 1500f) },
+            length = 2520, speed = 57, density = 8, minRadius = 0.8f, maxRadius = 2.2f, sky = 0, skyRotation = 0,
+            sunColor = new Color(1f, 0.93f, 0.78f), planet = 0, planetOffset = new Vector3(-750f, -220f, 1500f) },
+        // golden belt: a low star on the left shining through dust, a night-side city world on the right
         new LevelDefinition { name = "ASTEROID BELT", description = "Denser, faster and bigger rocks.",
-            length = 1900, speed = 38, density = 13, minRadius = 0.8f, maxRadius = 3.6f, sky = 1, skyRotation = 90,
-            sunColor = new Color(0.85f, 1f, 0.95f), planet = 1, planetOffset = new Vector3(800f, 260f, 1700f) },
+            length = 3420, speed = 69, density = 15, minRadius = 0.8f, maxRadius = 3.6f, sky = 1, skyRotation = 90,
+            sunColor = new Color(1f, 0.8f, 0.52f), planet = 5, planetOffset = new Vector3(900f, 170f, 1650f), planetScale = 1.35f,
+            haze = new Color(0.085f, 0.052f, 0.024f, 1f), light = new Color(1f, 0.74f, 0.44f, 1f),
+            sunDir = new Vector3(-0.85f, 0.1f, 1f), fog = 0.0019f },
         new LevelDefinition { name = "PATROL", description = "The first enemy fighters on your course.",
-            length = 2200, speed = 42, density = 9, minRadius = 0.8f, maxRadius = 3f, enemyInterval = 2.6f, enemySpeed = 45,
-            sky = 2, skyRotation = 30, sunColor = new Color(1f, 0.82f, 0.7f), planet = 2, planetOffset = new Vector3(-650f, 300f, 1550f) },
+            length = 3960, speed = 75, density = 9, minRadius = 0.8f, maxRadius = 3f, enemyInterval = 2.6f, enemySpeed = 63,
+            sky = 2, skyRotation = 30, sunColor = new Color(1f, 0.62f, 0.34f), planet = 2, planetOffset = new Vector3(-650f, 300f, 1550f) },
         new LevelDefinition { name = "SQUADRON", description = "Whole enemy flights and dense rocks.",
-            length = 2600, speed = 48, density = 11, minRadius = 0.8f, maxRadius = 3.6f, enemyInterval = 1.7f, enemySpeed = 55,
-            sky = 0, skyRotation = 200, sunColor = new Color(0.9f, 0.88f, 1f), planet = 3, planetOffset = new Vector3(700f, -260f, 1500f) },
+            length = 4680, speed = 87, density = 11, minRadius = 0.8f, maxRadius = 3.6f, enemyInterval = 1.7f, enemySpeed = 77,
+            sky = 0, skyRotation = 200, sunColor = new Color(0.58f, 0.74f, 1f), planet = 3, planetOffset = new Vector3(700f, -260f, 1500f),
+            destroyers = true, fog = 0.0006f },
         new LevelDefinition { name = "BELT CORE", description = "Finale: everything at once, full throttle.",
-            length = 3000, speed = 56, density = 16, minRadius = 0.8f, maxRadius = 5f, enemyInterval = 1.25f, enemySpeed = 62,
-            sky = 2, skyRotation = 220, sunColor = new Color(1f, 0.75f, 0.6f), planet = 4, planetOffset = new Vector3(-500f, -330f, 1350f) },
+            length = 5400, speed = 100, density = 16, minRadius = 0.8f, maxRadius = 5f, enemyInterval = 1.25f, enemySpeed = 87,
+            sky = 2, skyRotation = 220, sunColor = new Color(1f, 0.42f, 0.28f), planet = 4, planetOffset = new Vector3(-500f, -330f, 1350f) },
         new LevelDefinition { name = "SHATTERED WORLD", description = "Through the debris of a planet torn apart.",
-            length = 3200, speed = 54, density = 17, minRadius = 0.6f, maxRadius = 4.2f, enemyInterval = 1.6f, enemySpeed = 60,
+            length = 5760, speed = 98, density = 17, minRadius = 0.6f, maxRadius = 4.2f, enemyInterval = 1.6f, enemySpeed = 84,
             sky = 0, skyRotation = 140, sunColor = new Color(1f, 0.9f, 0.75f), planet = 2,
             planetOffset = new Vector3(390f, -70f, 640f), planetScale = 0.5f, shattered = true,
-            haze = new Color(0.045f, 0.033f, 0.02f, 1f), light = new Color(1f, 0.86f, 0.64f, 1f),
-            sunDir = new Vector3(-0.62f, 0.14f, 1f), fog = 0.0011f },
+            // smoky, ash-filled space around the dying world: thicker, warmer haze
+            haze = new Color(0.075f, 0.045f, 0.024f, 1f), light = new Color(1f, 0.8f, 0.58f, 1f),
+            sunDir = new Vector3(-0.62f, 0.14f, 1f), fog = 0.0017f },
     };
 
     // flight school (menu > TRAINING): an empty sector - the tutorial puts every rock, crystal and fighter
@@ -62,10 +68,14 @@ public static class Levels
         sky = 0, skyRotation = 60, sunColor = new Color(1f, 0.95f, 0.88f), planet = 3, planetOffset = new Vector3(700f, -200f, 1500f),
     };
 
+    // levels earned by playing (the save) - the "Unlock all levels" setting doesn't touch it
+    public static int Progress => Mathf.Clamp(PlayerPrefs.GetInt("unlocked", 1), 1, All.Length);
+
+    // levels that can be picked in the menu
     public static int Unlocked
     {
-        get => Mathf.Clamp(PlayerPrefs.GetInt("unlocked", 1), 1, All.Length);
-        set { if (value > Unlocked) { PlayerPrefs.SetInt("unlocked", Mathf.Min(value, All.Length)); PlayerPrefs.Save(); } }
+        get => Settings.UnlockAll ? All.Length : Progress;
+        set { if (value > Progress) { PlayerPrefs.SetInt("unlocked", Mathf.Min(value, All.Length)); PlayerPrefs.Save(); } }
     }
 
     public static int Best(int level) => PlayerPrefs.GetInt("best_" + level, 0);

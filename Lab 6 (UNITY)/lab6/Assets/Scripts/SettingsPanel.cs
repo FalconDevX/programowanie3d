@@ -6,7 +6,7 @@ public class SettingsPanel : MonoBehaviour
 {
     public Slider master, music, sfx, sensitivity;
     public Text masterValue, musicValue, sfxValue, sensitivityValue;
-    public Toggle fullscreen, invertY, cockpit, fps;
+    public Toggle fullscreen, invertY, cockpit, fps, unlockAll;
     public Text qualityText, viewText;
 
     bool loading;
@@ -21,6 +21,14 @@ public class SettingsPanel : MonoBehaviour
         invertY.onValueChanged.AddListener(v => { if (!loading) { Settings.InvertY = v; SoundManager.Click(); } });
         cockpit.onValueChanged.AddListener(v => { if (!loading) { Settings.CockpitView = v; SoundManager.Click(); } });
         fps.onValueChanged.AddListener(v => { if (!loading) { Settings.ShowFps = v; SoundManager.Click(); } });
+        if (unlockAll) unlockAll.onValueChanged.AddListener(v => { if (!loading) { Settings.UnlockAll = v; SoundManager.Click(); RefreshMenu(); } });
+    }
+
+    // the level cards behind the panel show the new lock state right away
+    static void RefreshMenu()
+    {
+        var menu = FindAnyObjectByType<MainMenu>();
+        if (menu) menu.RefreshCards();
     }
 
     void OnEnable() => Load();
@@ -36,6 +44,7 @@ public class SettingsPanel : MonoBehaviour
         invertY.isOn = Settings.InvertY;
         cockpit.isOn = Settings.CockpitView;
         fps.isOn = Settings.ShowFps;
+        if (unlockAll) unlockAll.isOn = Settings.UnlockAll;
         loading = false;
         Describe();
     }
@@ -63,5 +72,6 @@ public class SettingsPanel : MonoBehaviour
     {
         Settings.ResetDefaults();
         Load();
+        RefreshMenu();
     }
 }

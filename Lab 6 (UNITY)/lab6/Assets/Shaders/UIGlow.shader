@@ -1,4 +1,4 @@
-// UI shader with an HDR brightness multiplier - makes text and frames "glow" through Bloom
+// UI shader with an HDR brightness multiplier (pipeline independent) - makes text and frames "glow" through Bloom
 Shader "Lab6/UIGlow"
 {
     Properties
@@ -35,13 +35,13 @@ Shader "Lab6/UIGlow"
 
         Pass
         {
-            HLSLPROGRAM
+            CGPROGRAM
+            // pipeline-independent (UnityCG, like Unity's UI/Default) - works under HDRP
             #pragma vertex vert
             #pragma fragment frag
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "UnityCG.cginc"
 
-            TEXTURE2D(_MainTex);
-            SAMPLER(sampler_MainTex);
+            sampler2D _MainTex;
             float4 _TextureSampleAdd;   // set by UI (for fonts = (1,1,1,0))
             float _Brightness;
 
@@ -51,7 +51,7 @@ Shader "Lab6/UIGlow"
             Varyings vert(Attributes i)
             {
                 Varyings o;
-                o.positionCS = TransformObjectToHClip(i.positionOS.xyz);
+                o.positionCS = UnityObjectToClipPos(i.positionOS);
                 o.color = i.color;
                 o.uv = i.uv;
                 return o;
@@ -59,11 +59,11 @@ Shader "Lab6/UIGlow"
 
             half4 frag(Varyings i) : SV_Target
             {
-                half4 c = (SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, i.uv) + _TextureSampleAdd) * i.color;
+                half4 c = (tex2D(_MainTex, i.uv) + _TextureSampleAdd) * i.color;
                 c.rgb *= _Brightness;
                 return c;
             }
-            ENDHLSL
+            ENDCG
         }
     }
 }

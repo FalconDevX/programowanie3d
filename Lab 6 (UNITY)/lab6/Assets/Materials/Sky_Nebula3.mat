@@ -23,17 +23,27 @@ Material:
   m_SavedProperties:
     serializedVersion: 3
     m_TexEnvs:
+    - _Cube:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     - _MainTex:
-        m_Texture: {fileID: 2800000, guid: eaaee27c84a46274e9138fc795ccf6a5, type: 3}
+        m_Texture: {fileID: 2800000, guid: aeab0e32b0dfb7f488682702ef17e0a4, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _Exposure: 1.1
-    - _Rotation: 220
-    - _StarBrightness: 4
-    - _StarDensity: 0.08
+    - _CubeMode: 0
+    - _Exposure: 8
+    - _NebulaSeed: 71
+    - _NebulaStrength: 0.25
+    - _Rotation: 30
+    - _StarBrightness: 5
+    - _StarDensity: 0.1
     m_Colors:
-    - _Tint: {r: 1.05, g: 0.97, b: 0.92, a: 1}
+    - _CubeTint: {r: 1, g: 1, b: 1, a: 1}
+    - _NebulaA: {r: 0.7, g: 0.22, b: 0.08, a: 1}
+    - _NebulaB: {r: 0.75, g: 0.08, b: 0.25, a: 1}
+    - _Tint: {r: 1, g: 1, b: 1, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

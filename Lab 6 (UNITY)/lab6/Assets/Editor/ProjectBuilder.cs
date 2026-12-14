@@ -62,6 +62,7 @@ public static class ProjectBuilder
         PlayerSettings.resizableWindow = true;
 
         RealismSetup.Apply();                // real sky / planet maps, rock detail, camera look
+        HdrpMigration.ConvertProject();      // the generators above still write URP materials / lights
         AssetDatabase.SaveAssets();
         EditorSceneManager.OpenScene(Scenes[0]);
         Debug.Log("[Lab6] Scenes built.");
@@ -79,6 +80,21 @@ public static class ProjectBuilder
         };
         var report = BuildPipeline.BuildPlayer(options);
         Debug.Log($"[Lab6] Build: {report.summary.result}, errors: {report.summary.totalErrors}, size: {report.summary.totalSize / 1048576f:F1} MB");
+        return report.summary.result == UnityEditor.Build.Reporting.BuildResult.Succeeded;
+    }
+
+    [MenuItem("Lab6/Build Game (Windows)")]
+    public static bool BuildWindows()
+    {
+        var options = new BuildPlayerOptions
+        {
+            scenes = Scenes,
+            locationPathName = "Build/Windows/WingsOfRepublic.exe",
+            target = BuildTarget.StandaloneWindows64,
+            options = BuildOptions.None,
+        };
+        var report = BuildPipeline.BuildPlayer(options);
+        Debug.Log($"[Lab6] Windows build: {report.summary.result}, errors: {report.summary.totalErrors}, size: {report.summary.totalSize / 1048576f:F1} MB");
         return report.summary.result == UnityEditor.Build.Reporting.BuildResult.Succeeded;
     }
 
@@ -294,7 +310,7 @@ public static class ProjectBuilder
     {
         var d = new GameObject("SoundManager").AddComponent<SoundManager>();
         AudioClip C(string n) => AssetDatabase.LoadAssetAtPath<AudioClip>($"Assets/Audio/{n}.wav");
-        d.music = C("Music"); d.menuMusic = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Audio/MenuTheme.mp3"); d.laser = C("Laser"); d.torpedo = C("Torpedo"); d.explosion = C("Explosion"); d.asteroidExplosions = new[] { C("AsteroidExplosion1"), C("AsteroidExplosion2"), C("AsteroidExplosion3"), C("AsteroidExplosion4") }; d.hit = C("Hit");
+        d.menuMusic = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Audio/MenuTheme.mp3"); d.laser = C("Laser"); d.torpedo = C("Torpedo"); d.explosion = C("Explosion"); d.asteroidExplosions = new[] { C("AsteroidExplosion1"), C("AsteroidExplosion2"), C("AsteroidExplosion3"), C("AsteroidExplosion4") }; d.hit = C("Hit");
         d.click = C("Click"); d.hover = C("Hover"); d.pickup = C("Pickup"); d.levelComplete = C("LevelComplete");
         d.countdown = C("Countdown"); d.go = C("Go"); d.flyby = C("Flyby");
     }
@@ -483,7 +499,7 @@ public static class ProjectBuilder
     {
         var sp = Panel(parent, "Panel Settings", new Vector2(0, -20), new Vector2(1100, 760), "SETTINGS");
         var u = sp.gameObject.AddComponent<SettingsPanel>();
-        float ry = 236f, dy = -54f;
+        float ry = 236f, dy = -50f;
         (u.master, u.masterValue) = SliderRow(sp.transform, "Master volume", ry, 0f, 1f); ry += dy;
         (u.music, u.musicValue) = SliderRow(sp.transform, "Music", ry, 0f, 1f); ry += dy;
         (u.sfx, u.sfxValue) = SliderRow(sp.transform, "Sound effects", ry, 0f, 1f); ry += dy;
@@ -501,7 +517,8 @@ public static class ProjectBuilder
         u.fullscreen = ToggleRow(sp.transform, "Fullscreen", ry); ry += dy;
         u.cockpit = ToggleRow(sp.transform, "Cockpit view  (V)", ry); ry += dy;
         u.invertY = ToggleRow(sp.transform, "Invert mouse Y", ry); ry += dy;
-        u.fps = ToggleRow(sp.transform, "FPS counter", ry);
+        u.fps = ToggleRow(sp.transform, "FPS counter", ry); ry += dy;
+        u.unlockAll = ToggleRow(sp.transform, "Unlock all levels", ry);
         TextButton(sp.transform, "DEFAULTS", new Vector2(-280, -320), new Vector2(300, 60), 34, u.ResetDefaults, TextAnchor.MiddleCenter);
         TextButton(sp.transform, "CLOSE", new Vector2(280, -320), new Vector2(300, 60), 34, close, TextAnchor.MiddleCenter);
 

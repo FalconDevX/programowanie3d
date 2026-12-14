@@ -5,13 +5,21 @@ public class Asteroid : MonoBehaviour
 {
     public float radius = 1f;
     public float HitRadius { get; private set; } = 1f;
+    public float BoundRadius { get; private set; } = 1f;   // the rock's longest half-axis (spacing between rocks)
     public int health = 1;
     public bool background;        // decoration outside the flight corridor (no collisions)
     public Vector3 spin;           // degrees / s
     [System.NonSerialized] public int poolIndex = -1;   // field rock from the pool (-1 = one-off, destroyed normally)
     LODGroup lod;
 
-    void Awake() => lod = GetComponent<LODGroup>();
+    void Awake()
+    {
+        lod = GetComponent<LODGroup>();
+        // rocks don't cast shadows: the shadow maps only reach ~160-260 m, so rock-on-rock shadows used to pop in
+        // as you flew closer - without them every rock is lit the same at any distance (the ship still casts)
+        foreach (var r in GetComponentsInChildren<Renderer>(true))
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+    }
 
     // scenery rocks outside the flight tube: always the crudest mesh (they are far / never touched)
     public void SetScenery(bool scenery)
@@ -37,6 +45,7 @@ public class Asteroid : MonoBehaviour
         appear = 0f;
         // shots test against the rock's real (stretched) size; ramming keeps the slightly smaller radius
         HitRadius = (targetScale.x + targetScale.y + targetScale.z) / 3f * 0.95f;
+        BoundRadius = Mathf.Max(targetScale.x, Mathf.Max(targetScale.y, targetScale.z));
     }
 
     public void ShowInstantly()

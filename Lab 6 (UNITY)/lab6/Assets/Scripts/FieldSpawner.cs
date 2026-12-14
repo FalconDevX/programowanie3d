@@ -1,10 +1,10 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-// Endless asteroid field for the race from A (start) to B (finish gate). Space is split into cubic cells;
-// every cell's content (rocks of very different sizes, nitro crystals, shields) is generated deterministically
-// from its coordinates, and cells are streamed in and out around the player. The ship itself is confined to an
-// invisible tube along the route (see TunnelRadiusAt) - the field all around it is the illusion of open space.
+// Asteroid field for the race from A (start) to B (finish gate). Space is split into cubic cells; every cell's
+// content (rocks of very different sizes, nitro crystals, shields) is generated deterministically from its
+// coordinates. The WHOLE map - a cylinder of MapRadius around the route, from behind the start to past the gate -
+// is built while the level loads, so nothing appears or disappears while flying. Free flight: no tube.
 // Also: enemies, collisions, weapon hits.
 public class FieldSpawner : MonoBehaviour
 {
@@ -14,20 +14,23 @@ public class FieldSpawner : MonoBehaviour
     public GameObject crystalPrefab;
 
     const float CellSize = 60f;
-    // the populated region is a sphere pushed ahead of the ship: ~520 m in front, ~180 m behind
-    // scaled by the "Asteroid view distance" setting (SHORT 0.7x ... MAX 2.1x)
-    static float SpawnRadius => 350f * Settings.ViewMultiplier;
-    static float LookAhead => 170f * Settings.ViewMultiplier;
-    static float DespawnRadius => SpawnRadius + 50f;   // measured from the same forward-shifted centre
-    const float DetailRadius = 200f;    // small rocks only exist this close to the ship (invisible further away)
+    // the pre-built map: every cell whose centre lies within MapRadius of the route's axis (A -> B, plus a margin)
+    public const float MapRadius = 600f;
+    const float CoreRadius = 320f;      // beyond this only medium / big rocks (the far field - cheaper, still dense-looking)
+    const float MapMargin = 150f;       // field continues this far behind A and past B
+    const float SpinRadius = 220f;      // only rocks this close to the ship turn (thousands of Updates saved)
+    static float SpawnRadius => 350f * Settings.ViewMultiplier;   // (enemy clean-up distance)
+    static float DespawnRadius => SpawnRadius + 50f;
     const float SmallRock = 2.5f;
-    const float RockScale = 2.4f;       // all field rocks are this much bigger than the level's radii
+    // all field rocks are this much bigger than the level's radii. Was 2.4 when every prefab was a loose cluster
+    // of ~8 pebbles (each ~0.2 of the prefab's radius); now one prefab = one solid rock, so smaller and more of them
+    const float RockScale = 1.2f;
+    const float RockCountScale = 1.6f;
     const float StartClear = 40f;       // empty bubble around point A
     const float GateClear = 32f;        // empty bubble around the finish gate B
     public static float ViewDistance => SpawnRadius;
 
-    // The ship flies inside an invisible tube along +Z from A to B; the rocks outside it are just scenery.
-    // Near the finish the tube narrows into a funnel that leads straight into gate B.
+    // (the old invisible flight tube - kept only as an API that is always switched off: free flight)
     public const float TunnelRadius = 380f;
     public const int RockLayer = 29;                       // rocks' collision shapes
     const int RockMask = 1 << RockLayer;
@@ -38,8 +41,8 @@ public class FieldSpawner : MonoBehaviour
     const float FunnelSlope = 0.55f;      // how fast the funnel widens with distance before the gate
     const float PickupRadius = 160f;      // pickups stay near the route's axis so they can still be found
 
-    // switched off once the level is completed - the ship then flies on freely (hyperspace jump)
-    public bool TunnelEnabled { get; set; } = true;
+    // free flight: the tube is gone (setting it again re-enables the old confinement)
+    public bool TunnelEnabled { get; set; } = false;
 
     public float TunnelRadiusAt(float z) => !TunnelEnabled ? float.PositiveInfinity :
         Mathf.Min(TunnelRadius, FunnelEndRadius + Mathf.Max(0f, gatePos.z - z) * FunnelSlope);
@@ -63,8 +66,6 @@ public class FieldSpawner : MonoBehaviour
     readonly Dictionary<GameObject, long> ids = new Dictionary<GameObject, long>();
     readonly List<Vector3Int> queue = new List<Vector3Int>();
     readonly HashSet<Vector3Int> detailed = new HashSet<Vector3Int>();
-    Vector3Int lastCell = new Vector3Int(int.MinValue, 0, 0);
-    Vector3 lastForward;
 
     float enemyTimer;
 
@@ -160,21 +161,17 @@ public class FieldSpawner : MonoBehaviour
         cam = camera;
         gatePos = finish;
         seed = System.Array.IndexOf(Levels.All, def) * 7919 + 17;
-        enemyTimer = 6f;
+        enemyTimer = 2.5f;   // the first fighters show up early
         pool = new Stack<Asteroid>[asteroidPrefabs.Length];
         for (int i = 0; i < pool.Length; i++) pool[i] = new Stack<Asteroid>();
-        Stream(int.MaxValue);   // the whole visible field is ready before the countdown ends
-        Stream(int.MaxValue);
-        // + about half as many spare rocks again (the field ahead as the ship flies / turns)
-        if (level.density > 0f) PrewarmPool(Mathf.CeilToInt(asteroids.Count * 0.5f / Mathf.Max(1, asteroidPrefabs.Length)));
+        BuildMap();   // the whole level, once, during loading - nothing is generated while flying
     }
 
     void Update()
     {
         if (player == null) return;
-        bool active = game.State == GameManager.GameStateKind.Countdown || game.State == GameManager.GameStateKind.Playing;
-        if (active) Stream(40);   // cells per frame - spread out, rocks come from the pool
-        Physics.SyncTransforms();  // rocks were placed / moved - shots and collisions test their current shapes
+        SpinNearby();
+        Physics.SyncTransforms();  // rocks turn / were destroyed - shots and collisions test their current shapes
         CleanupMoving();
         if (game.State == GameManager.GameStateKind.Playing)
         {
@@ -192,59 +189,51 @@ public class FieldSpawner : MonoBehaviour
 
     static Vector3 CellCentre(Vector3Int c) => ((Vector3)c + Vector3.one * 0.5f) * CellSize;
 
-    void Stream(int budget)
+    // Every cell of the level's map, nearest to the start first (so the first view is complete even if a later
+    // step were cut short). Rocks are deterministic per cell, exactly as before - just all made up front.
+    void BuildMap()
     {
-        Vector3 fwd = player.Heading * Vector3.forward;
-        Vector3 pp = player.transform.position + fwd * LookAhead;
-        Vector3Int pc = CellOf(pp);
-        // rebuild the queue when we move to another cell or turn noticeably
-        if (pc != lastCell || Vector3.Angle(fwd, lastForward) > 12f)
-        {
-            lastCell = pc;
-            lastForward = fwd;
-            // drop far cells
-            var drop = new List<Vector3Int>();
-            foreach (var kv in cells)
-                if ((CellCentre(kv.Key) - pp).magnitude > DespawnRadius) drop.Add(kv.Key);
-            foreach (var c in drop) Unload(c);
-            // queue missing cells, nearest first
-            queue.Clear();
-            int n = Mathf.CeilToInt(SpawnRadius / CellSize);
-            for (int x = -n; x <= n; x++)
-                for (int y = -n; y <= n; y++)
-                    for (int z = -n; z <= n; z++)
-                    {
-                        var c = new Vector3Int(pc.x + x, pc.y + y, pc.z + z);
-                        if (cells.ContainsKey(c)) continue;
-                        if ((CellCentre(c) - pp).magnitude > SpawnRadius) continue;
-                        queue.Add(c);
-                    }
-            queue.Sort((a, b) => (CellCentre(a) - pp).sqrMagnitude.CompareTo((CellCentre(b) - pp).sqrMagnitude));
-        }
-        int done = 0;
-        while (queue.Count > 0 && done < budget)
-        {
-            var c = queue[0];
-            queue.RemoveAt(0);
-            if (!cells.ContainsKey(c)) { Load(c, Near(c)); done++; }
-        }
-        // add the small rocks to loaded cells the ship is now close to
-        Vector3 ship = player.transform.position;
-        Vector3Int sc = CellOf(ship);
-        int m = Mathf.CeilToInt(DetailRadius / CellSize);
-        for (int x = -m; x <= m && done < budget; x++)
-            for (int y = -m; y <= m && done < budget; y++)
-                for (int z = -m; z <= m && done < budget; z++)
+        if (level.density <= 0f) return;   // the training sector: the tutorial places everything itself
+        float zMin = -MapMargin, zMax = gatePos.z + MapMargin;
+        int r = Mathf.CeilToInt(MapRadius / CellSize);
+        int z0 = Mathf.FloorToInt(zMin / CellSize), z1 = Mathf.FloorToInt(zMax / CellSize);
+        var all = new List<Vector3Int>();
+        for (int z = z0; z <= z1; z++)
+            for (int x = -r - 1; x <= r; x++)
+                for (int y = -r - 1; y <= r; y++)
                 {
-                    var c = new Vector3Int(sc.x + x, sc.y + y, sc.z + z);
-                    if (detailed.Contains(c) || !cells.ContainsKey(c) || !Near(c)) continue;
-                    LoadRocks(c, cells[c], smallOnly: true);
-                    detailed.Add(c);
-                    done++;
+                    var c = new Vector3Int(x, y, z);
+                    if (Radial(CellCentre(c)) <= MapRadius) all.Add(c);
                 }
+        all.Sort((a, b) => CellCentre(a).sqrMagnitude.CompareTo(CellCentre(b).sqrMagnitude));
+        foreach (var c in all) Load(c);
+        spinOn.Clear();
+        Debug.Log($"[Lab6] map built: {all.Count} cells, {asteroids.Count} rocks, {pickups.Count} pickups");
     }
 
-    bool Near(Vector3Int c) => (CellCentre(c) - player.transform.position).magnitude < DetailRadius;
+    // rocks turn slowly - but only the ones near the ship (the rest keep their pose, nobody can tell)
+    readonly HashSet<Asteroid> spinOn = new HashSet<Asteroid>();
+    readonly List<Asteroid> spinOff = new List<Asteroid>();
+    Vector3Int spinCell = new Vector3Int(int.MinValue, 0, 0);
+
+    void SpinNearby()
+    {
+        Vector3Int pc = CellOf(player.transform.position);
+        if (pc == spinCell) return;
+        spinCell = pc;
+        int k = Mathf.CeilToInt(SpinRadius / CellSize);
+        var now = new HashSet<Asteroid>();
+        for (int x = -k; x <= k; x++)
+            for (int y = -k; y <= k; y++)
+                for (int z = -k; z <= k; z++)
+                    if (cells.TryGetValue(new Vector3Int(pc.x + x, pc.y + y, pc.z + z), out var list))
+                        foreach (var go in list)
+                            if (go != null && go.activeSelf && go.TryGetComponent(out Asteroid a)) now.Add(a);
+        spinOff.Clear();
+        foreach (var a in spinOn) if (a == null || !now.Contains(a)) spinOff.Add(a);
+        foreach (var a in spinOff) { if (a != null) a.enabled = false; spinOn.Remove(a); }
+        foreach (var a in now) if (spinOn.Add(a)) a.enabled = true;
+    }
 
     void Unload(Vector3Int c)
     {
@@ -268,12 +257,12 @@ public class FieldSpawner : MonoBehaviour
     bool Blocked(Vector3 p, float r) =>
         (p - Vector3.zero).magnitude < StartClear + r || (p - gatePos).magnitude < GateClear + r;
 
-    void Load(Vector3Int c, bool near)
+    void Load(Vector3Int c)
     {
         var list = new List<GameObject>();
         cells[c] = list;
-        if (near) detailed.Add(c);
-        LoadRocks(c, list, smallOnly: false, includeSmall: near);
+        detailed.Add(c);
+        LoadRocks(c, list, smallOnly: false, includeSmall: true);
         if (level.density > 0f) LoadPickups(c, list);   // the training sector has none - the tutorial places them
     }
 
@@ -293,22 +282,22 @@ public class FieldSpawner : MonoBehaviour
         {
             giantR = Mathf.Lerp(18f, 45f, R());
             giantPos = RandomPoint();
-            // a giant must never plug the tube - push it sideways so it only towers next to the route
-            float clear = TunnelRadius + giantR + 4f;
+            // a giant must never plug the route itself - push it sideways so it towers next to the line A -> B
+            float clear = giantR + 30f;
             float rad = Radial(giantPos);
             if (rad < clear)
             {
                 Vector2 dir = rad > 0.01f ? new Vector2(giantPos.x, giantPos.y) / rad : new Vector2(R() - 0.5f, 1f).normalized;
                 giantPos = new Vector3(dir.x * clear, dir.y * clear, giantPos.z);
             }
-            if (Blocked(giantPos, giantR)) giantR = 0f;
+            if (Blocked(giantPos, giantR) || (!smallOnly && Overlaps(c, giantPos, giantR))) giantR = 0f;
             else if (!smallOnly) Place(list, c, index, giantPos, giantR);
         }
         index++;
 
         // rocks of every size
         // fewer but bigger rocks (bigger rocks fill the view - the count is lower so the route stays flyable)
-        int count = Mathf.RoundToInt(level.density * 0.075f * Mathf.Lerp(0.5f, 1.5f, R()));
+        int count = Mathf.RoundToInt(level.density * 0.075f * RockCountScale * Mathf.Lerp(0.5f, 1.5f, R()));
         for (int i = 0; i < count; i++, index++)
         {
             float t = R();
@@ -323,6 +312,8 @@ public class FieldSpawner : MonoBehaviour
             if (giantR > 0f && (p - giantPos).magnitude < giantR + r + 1f) continue;
             bool small = r < SmallRock;
             if (smallOnly ? !small : (small && !includeSmall)) continue;
+            if (Radial(p) > CoreRadius && r < level.maxRadius * 1.2f * RockScale) continue;
+            if (Overlaps(c, p, r)) continue;   // rocks used to sink into each other (half or wholly hidden)
             Place(list, c, index, p, r);
         }
     }
@@ -379,6 +370,28 @@ public class FieldSpawner : MonoBehaviour
         }
     }
 
+    // Would a rock of radius r at p cut into a rock already placed in this cell or the ones around it?
+    // (A rock is up to 1.35 r long, so the longest half-axes are compared, with a little air between them.)
+    bool Overlaps(Vector3Int c, Vector3 p, float r)
+    {
+        float reach = r * 1.35f + 1.5f;
+        // far enough to also meet a giant (up to 45 m x 1.35) standing in a cell further away
+        int k = Mathf.CeilToInt((reach + 61f) / CellSize);
+        for (int x = -k; x <= k; x++)
+            for (int y = -k; y <= k; y++)
+                for (int z = -k; z <= k; z++)
+                {
+                    if (!cells.TryGetValue(new Vector3Int(c.x + x, c.y + y, c.z + z), out var list)) continue;
+                    foreach (var go in list)
+                    {
+                        if (go == null || !go.activeSelf || !go.TryGetComponent(out Asteroid a)) continue;
+                        float d = reach + a.BoundRadius;
+                        if ((go.transform.position - p).sqrMagnitude < d * d) return true;
+                    }
+                }
+        return false;
+    }
+
     void Place(List<GameObject> list, Vector3Int c, int index, Vector3 pos, float r)
     {
         long id = Id(c, index);
@@ -388,7 +401,7 @@ public class FieldSpawner : MonoBehaviour
         owner[go] = list;
         a.Init(r, false);
         a.ShowInstantly();   // field rocks appear at full size (no visible "growing")
-        a.SetScenery(Radial(pos) > TunnelRadius + r + 10f);
+        a.enabled = false;   // spins only once the ship comes near (SpinNearby)
         asteroids.Add(a);
         list.Add(go);
         ids[go] = id;
@@ -442,11 +455,41 @@ public class FieldSpawner : MonoBehaviour
 
     public void SetGate(Vector3 pos) => gatePos = pos;
 
+    // the edge of the playable space: a cylinder around the route, closed at both ends (no field in training)
+    public const float WallRadius = MapRadius + 20f;
+    public bool HasWalls => level != null && level.density > 0f;
+    public float WallZMin => -MapMargin;
+    public float WallZMax => gatePos.z + MapMargin;
+
+    // near the wall (warning distance) - the HUD shows FIELD BOUNDARY
+    public bool OutsideMap(Vector3 p) => HasWalls &&
+        (Radial(p) > WallRadius - 40f || p.z < WallZMin + 40f || p.z > WallZMax - 40f);
+
+    // impassable wall: pushes a point back inside and removes the outward part of its velocity (slides along it)
+    public bool ClampToWalls(ref Vector3 p, ref Vector3 v)
+    {
+        if (!HasWalls) return false;
+        bool hit = false;
+        Vector2 r = new Vector2(p.x, p.y);
+        float d = r.magnitude;
+        if (d > WallRadius)
+        {
+            Vector2 n = r / d;
+            p.x = n.x * WallRadius; p.y = n.y * WallRadius;
+            float vOut = v.x * n.x + v.y * n.y;
+            if (vOut > 0f) { v.x -= n.x * vOut; v.y -= n.y * vOut; }
+            hit = true;
+        }
+        if (p.z < WallZMin) { p.z = WallZMin; if (v.z < 0f) v.z = 0f; hit = true; }
+        if (p.z > WallZMax) { p.z = WallZMax; if (v.z > 0f) v.z = 0f; hit = true; }
+        return hit;
+    }
+
     // enemies come at you from ahead, wherever you are heading
     void SpawnEnemies()
     {
         if (level.enemyInterval <= 0f) return;
-        if ((gatePos - player.transform.position).magnitude < 250f) return;
+        if ((gatePos - player.transform.position).magnitude < 400f) return;
         enemyTimer -= Time.deltaTime;
         if (enemyTimer > 0f) return;
         enemyTimer = level.enemyInterval * 1.9f * Random.Range(0.7f, 1.3f);   // rarer, but they fight back
@@ -454,11 +497,20 @@ public class FieldSpawner : MonoBehaviour
 
         int count = Random.value < 0.2f ? 2 : 1;   // sometimes a pair
         bool chase = Random.value < 0.65f;
-        // the ship can't turn around in the tube, so enemies always arrive from ahead (straight on or at an angle)
+        // they come down the route itself: a point on the line A -> B ahead of the ship's progress, in open space
         Vector3 pp = player.transform.position;
-        Vector3 from = Vector3.Slerp(Vector3.forward, Random.onUnitSphere, Random.Range(0.1f, 0.45f)).normalized;
-        if (from.z < 0.5f) from = (from + Vector3.forward).normalized;
-        Vector3 basePos = pp + from * Random.Range(260f, 340f);
+        // far ahead (550-750 m), so they are seen coming from a distance instead of popping up in your face
+        float zAhead = Mathf.Clamp(pp.z + Random.Range(550f, 750f), 150f, gatePos.z + 100f);
+        if (zAhead < pp.z + 350f) return;   // too close to the finish for a proper approach
+        Vector3 basePos = Vector3.zero;
+        bool found = false;
+        for (int tries = 0; tries < 10 && !found; tries++)
+        {
+            Vector2 off = Random.insideUnitCircle * 70f;
+            basePos = new Vector3(off.x, off.y, zAhead + Random.Range(-20f, 20f));
+            found = !Physics.CheckSphere(basePos, 12f, RockMask, QueryTriggerInteraction.Ignore);
+        }
+        if (!found) { enemyTimer = 1f; return; }
         // head roughly towards the player (with an offset so passers cross the view instead of ramming)
         Vector3 aimAt = pp + player.Velocity * 2f + Random.insideUnitSphere * 40f;
         Vector3 v = (aimAt - basePos).normalized * level.enemySpeed * Random.Range(0.85f, 1.15f);
@@ -484,8 +536,8 @@ public class FieldSpawner : MonoBehaviour
             if (e == null) continue;
             Vector3 to = pp - e.transform.position;
             float d = to.magnitude;
-            // chase: aim a little ahead of the player, but don't ram - overshoot when very close
-            if (d > 35f) e.Steer(pp + player.Velocity * 0.5f, dt);
+            // rocks come first: a TIE that sees one ahead swerves round it; otherwise it hunts
+            if (!AvoidRocks(e, dt) && d > 35f) e.Steer(pp + player.Velocity * 0.5f, dt);
 
             e.fireCooldown -= dt;
             if (e.fireCooldown > 0f || d > 300f || d < 12f) continue;
@@ -493,6 +545,34 @@ public class FieldSpawner : MonoBehaviour
             e.fireCooldown = Random.Range(1.4f, 2.8f);
             StartCoroutine(Burst(e));
         }
+    }
+
+    // Looks ~1.5 s ahead along the TIE's path (a sphere a little wider than the fighter). If a rock is in the way,
+    // turns sideways off its surface - harder the closer it is. Also probes slightly up/down/left/right of the path,
+    // so a fighter skimming past an edge still gets out of the way. Returns true while dodging.
+    bool AvoidRocks(EnemyFighter e, float dt)
+    {
+        Vector3 pos = e.transform.position;
+        Vector3 dir = e.velocity.normalized;
+        float look = e.velocity.magnitude * 1.5f + 15f;
+        float probe = e.radius + 2.5f;
+        if (!Physics.SphereCast(pos, probe, dir, out RaycastHit hit, look, RockMask, QueryTriggerInteraction.Ignore))
+            return false;
+        float urgency = 1f - Mathf.Clamp01(hit.distance / look);
+        // sideways direction away from the rock (its surface normal without the part along our path)
+        Vector3 away = Vector3.ProjectOnPlane(hit.normal, dir);
+        if (away.sqrMagnitude < 1e-3f) away = Vector3.ProjectOnPlane(pos - hit.collider.bounds.center, dir);
+        if (away.sqrMagnitude < 1e-3f) away = Vector3.Cross(dir, Vector3.up);
+        away.Normalize();
+        // prefer the side that is actually free
+        if (Physics.SphereCast(pos, probe, (dir + away).normalized, out _, look * 0.7f, RockMask, QueryTriggerInteraction.Ignore))
+        {
+            Vector3 alt = Vector3.Cross(dir, away).normalized;
+            if (!Physics.SphereCast(pos, probe, (dir + alt).normalized, out _, look * 0.7f, RockMask, QueryTriggerInteraction.Ignore)) away = alt;
+            else if (!Physics.SphereCast(pos, probe, (dir - alt).normalized, out _, look * 0.7f, RockMask, QueryTriggerInteraction.Ignore)) away = -alt;
+        }
+        e.Avoid((dir + away * (1.2f + 3f * urgency)).normalized, urgency, dt);
+        return true;
     }
 
     System.Collections.IEnumerator Burst(EnemyFighter e)
@@ -536,12 +616,13 @@ public class FieldSpawner : MonoBehaviour
             var m = new Material(r.sharedMaterial);
             if (m.HasProperty("_Color"))
             {
+                // the same core / glow / halo profile, red and green swapped
                 Color c = m.GetColor("_Color");
-                float k = Mathf.Max(c.r, Mathf.Max(c.g, c.b));
-                m.SetColor("_Color", k > 3f ? new Color(0.6f, 8f, 0.7f) : new Color(0.12f, 1.3f, 0.15f));
+                m.SetColor("_Color", new Color(c.g * 0.8f, c.r, c.b));
             }
             r.sharedMaterial = m;
         }
+        PlayerShip.AddBoltLight(greenLaser, new Color(0.3f, 1f, 0.3f));
         return greenLaser;
     }
 
@@ -565,14 +646,11 @@ public class FieldSpawner : MonoBehaviour
                         done = true;
                         break;
                     }
-            if (!done)
-                foreach (var rock in asteroids)
-                    if (rock && SegmentSphere(a, b, rock.transform.position, rock.radius, out Vector3 rp))
-                    {
-                        Effects.HitSparks(rp, new Color(0.5f, 1f, 0.5f));
-                        done = true;
-                        break;
-                    }
+            if (!done && Physics.Linecast(a, b, out RaycastHit rh, RockMask, QueryTriggerInteraction.Ignore))
+            {
+                Effects.HitSparks(rh.point, new Color(0.5f, 1f, 0.5f));
+                done = true;
+            }
             if (done)
             {
                 s.t.gameObject.SetActive(false);
@@ -583,6 +661,35 @@ public class FieldSpawner : MonoBehaviour
             s.t.position = b;
             enemyShots[i] = s;
         }
+    }
+
+    // Star Destroyer turbolaser bolt moving from a to b: blows apart every rock in its way (and flies on), stops at
+    // the player (true = hit the player)
+    readonly RaycastHit[] boltHits = new RaycastHit[16];
+    public bool TurbolaserStep(Vector3 a, Vector3 b, float radius)
+    {
+        if (game.State == GameManager.GameStateKind.Playing && !player.IsDestroyed)
+        {
+            int n = player.CollisionPoints(pts, radii);
+            for (int k = 0; k < n; k++)
+                if (SegmentSphere(a, b, pts[k], radii[k] + radius, out Vector3 hp))
+                {
+                    game.PlayerHitHard(hp);
+                    return true;
+                }
+        }
+        Vector3 d = b - a;
+        float len = d.magnitude;
+        if (len < 1e-3f) return false;
+        int hits = Physics.SphereCastNonAlloc(a, radius, d / len, boltHits, len, RockMask, QueryTriggerInteraction.Ignore);
+        for (int h = 0; h < hits; h++)
+        {
+            var s = RockOf(boltHits[h].collider);
+            if (s == null || !s.gameObject.activeInHierarchy || !asteroids.Contains(s)) continue;
+            Effects.HitSparks(boltHits[h].point, new Color(0.5f, 1f, 0.5f));
+            DestroyAsteroid(s, false);
+        }
+        return false;
     }
 
     // ------------------------------------------------------------------ missiles
@@ -617,15 +724,14 @@ public class FieldSpawner : MonoBehaviour
                 return true;
             }
         }
-        for (int i = asteroids.Count - 1; i >= 0; i--)
+        Vector3 ab = b - a;
+        float len = ab.magnitude;
+        if (len > 1e-4f && Physics.SphereCast(a, 0.3f, ab / len, out RaycastHit rh, len, RockMask, QueryTriggerInteraction.Ignore))
         {
-            var s = asteroids[i];
-            if (s && SegmentSphere(a, b, s.transform.position, s.radius + 0.3f, out Vector3 p))
-            {
-                hit = p;
-                if (s.radius < 6f) DestroyAsteroid(s, true);
-                return true;
-            }
+            hit = rh.point;
+            var s = RockOf(rh.collider);
+            if (s && s.radius < 6f && asteroids.Contains(s)) DestroyAsteroid(s, true);
+            return true;
         }
         return false;
     }
@@ -655,7 +761,7 @@ public class FieldSpawner : MonoBehaviour
         {
             var e = enemies[i];
             if (e == null) { enemies.RemoveAt(i); continue; }
-            if ((e.transform.position - pp).magnitude > DespawnRadius + 150f) { Destroy(e.gameObject); enemies.RemoveAt(i); }
+            if ((e.transform.position - pp).magnitude > 1000f) { Destroy(e.gameObject); enemies.RemoveAt(i); }   // (they spawn up to 750 m ahead)
         }
     }
 
@@ -667,33 +773,28 @@ public class FieldSpawner : MonoBehaviour
         Vector3 pp = player.transform.position;
         if ((lastPickupPos - pp).sqrMagnitude > 400f) lastPickupPos = pp;   // first frame / teleport
 
-        // ship against the rocks' real shapes
+        // ship against the rocks' real (concave) shapes. A concave mesh collider only reports the sphere touching
+        // its surface, so besides the overlap the sphere is also swept along the path flown since last frame -
+        // otherwise at speed the ship could skip through a thin shard between two frames.
+        bool sweep = (lastShipPos - pp).sqrMagnitude < 400f;
+        Vector3 moved = pp - lastShipPos;
         for (int i = 0; i < n; i++)
         {
             int hits = Physics.OverlapSphereNonAlloc(pts[i], radii[i], overlap, RockMask, QueryTriggerInteraction.Ignore);
-            for (int h = 0; h < hits; h++)
-            {
-                var a = RockOf(overlap[h]);
-                if (a == null || !a.gameObject.activeInHierarchy || !asteroids.Contains(a)) continue;
-                game.PlayerCollided(a.transform.position);
-                // the ship ploughs through: the rock breaks apart, the hit only costs a shield (no bounce, no stop)
-                DestroyAsteroid(a, false);
-            }
+            for (int h = 0; h < hits; h++) HitRock(RockOf(overlap[h]));
+            float dist = moved.magnitude;
+            if (!sweep || dist < 1e-3f) continue;
+            int casts = Physics.SphereCastNonAlloc(pts[i] - moved, radii[i], moved / dist, sweepHits, dist, RockMask, QueryTriggerInteraction.Ignore);
+            for (int h = 0; h < casts; h++) HitRock(RockOf(sweepHits[h].collider));
         }
+        lastShipPos = pp;
         for (int k = enemies.Count - 1; k >= 0; k--)
         {
             var e = enemies[k];
             if (e == null) continue;
             Vector3 c = e.transform.position;
-            // TIEs don't dodge rocks perfectly either
-            bool crashed = false;
-            foreach (var rock in asteroids)
-            {
-                if (rock == null) continue;
-                float rr = rock.radius + e.radius * 0.8f;
-                if ((rock.transform.position - c).sqrMagnitude < rr * rr) { crashed = true; break; }
-            }
-            if (crashed) { DestroyEnemy(e, false); continue; }
+            // a TIE that still ends up in a rock (they steer round them - see AvoidRocks) breaks up on it
+            if (Physics.CheckSphere(c, e.radius * 0.6f, RockMask, QueryTriggerInteraction.Ignore)) { DestroyEnemy(e, false); continue; }
             if (!e.flybyPlayed && (c - pp).sqrMagnitude < 25f * 25f)
             {
                 e.flybyPlayed = true;
@@ -731,12 +832,24 @@ public class FieldSpawner : MonoBehaviour
     }
 
     Vector3 lastPickupPos;
+    Vector3 lastShipPos = new Vector3(1e6f, 1e6f, 1e6f);
+    readonly RaycastHit[] sweepHits = new RaycastHit[16];
+    readonly Collider[] blastHits = new Collider[64];
+
+    void HitRock(Asteroid a)
+    {
+        if (a == null || !a.gameObject.activeInHierarchy || !asteroids.Contains(a)) return;
+        game.PlayerCollided(a.transform.position);
+        // the ship ploughs through: the rock breaks apart, the hit only costs a shield (no bounce, no stop)
+        DestroyAsteroid(a, false);
+    }
 
     void DestroyAsteroid(Asteroid a, bool byPlayer)
     {
         Shatter(a);
         if (byPlayer) game.TargetDestroyed(Mathf.RoundToInt(10 * Mathf.Min(a.radius, 8f) * Mathf.Min(a.radius, 8f) + 10));
         asteroids.Remove(a);
+        ScorchMarks.Clear(a.transform);
         Forget(a.gameObject);
         // out of its cell's list too - the pooled object will live somewhere else next time
         if (owner.TryGetValue(a.gameObject, out var list)) { list.Remove(a.gameObject); owner.Remove(a.gameObject); }
@@ -751,20 +864,23 @@ public class FieldSpawner : MonoBehaviour
         float r = a.radius;
         float scale = Mathf.Clamp(r * 0.8f, 0.8f, 6f);
         if (SoundManager.I)
-            SoundManager.Play(SoundManager.I.AsteroidExplosion(), Mathf.Clamp01(0.65f + scale * 0.1f),
+            SoundManager.PlayRock(SoundManager.I.AsteroidExplosion(), Mathf.Clamp01(0.3f + scale * 0.05f),
                               Random.Range(0.92f, 1.08f) / Mathf.Pow(Mathf.Max(1f, scale * 0.6f), 0.25f));
 
-        int n = Mathf.Clamp(Mathf.RoundToInt(4 + r * 0.5f), 6, 11);
+        Effects.RockDust(c, r);   // a dust cloud that hangs in space for a while
+
+        // more, smaller pieces: a couple of chunks and a lot of small shards
+        int n = Mathf.Clamp(Mathf.RoundToInt(8 + r * 2.2f), 10, 40);   // scales with the rock's size
         for (int i = 0; i < n; i++)
         {
             Vector3 dir = Random.onUnitSphere;
             var frag = TakeFragment();
             var go = frag.gameObject;
             go.transform.SetPositionAndRotation(c + dir * r * Random.Range(0.15f, 0.4f), Random.rotation);
-            // two or three big chunks and a spray of smaller pieces
-            float size = r * (i < 3 ? Random.Range(0.42f, 0.6f) : Random.Range(0.16f, 0.36f));
+            // two medium chunks and a spray of small shards
+            float size = r * (i < 2 ? Random.Range(0.3f, 0.42f) : Random.Range(0.07f, 0.2f));
             go.transform.localScale = new Vector3(Random.Range(0.85f, 1.15f), Random.Range(0.75f, 1f), Random.Range(0.85f, 1.15f)) * size;
-            float speed = Random.Range(1.5f, 3.5f) * Mathf.Pow(r, 0.3f);
+            float speed = Random.Range(1.5f, 3.5f) * Mathf.Pow(r, 0.3f) * (i < 2 ? 1f : Random.Range(1.2f, 2.2f));   // small ones fly faster
             float spin = Random.Range(4f, 12f);
             frag.Init(dir * speed, spin, Random.Range(2.5f, 3.2f));
         }
@@ -792,18 +908,20 @@ public class FieldSpawner : MonoBehaviour
         // the NEAREST rock along the bolt takes the hit (not just any rock on the line - that let bolts pass
         // through a rock and break the one behind it)
         Asteroid best = null;
-        Vector3 bestP = Vector3.zero;
+        Vector3 bestP = Vector3.zero, bestN = Vector3.up;
         Vector3 ab = b - a;
         float len = ab.magnitude;
         if (len > 1e-4f && Physics.Raycast(a, ab / len, out RaycastHit hit, len, RockMask, QueryTriggerInteraction.Ignore))
         {
             best = RockOf(hit.collider);
             bestP = hit.point;
+            bestN = hit.normal;
         }
         if (best != null)
         {
-            Effects.HitSparks(bestP, new Color(1f, 0.55f, 0.3f));
+            Effects.HitSparks(bestP, new Color(1f, 0.32f, 0.22f));
             if (--best.health <= 0) DestroyAsteroid(best, true);
+            else ScorchMarks.Add(best.transform, bestP, bestN);   // a burnt mark where the bolt struck
             return true;
         }
         for (int i = enemies.Count - 1; i >= 0; i--)
@@ -823,26 +941,93 @@ public class FieldSpawner : MonoBehaviour
     // Does segment a-b pass within "fuse" metres of any target (torpedo proximity fuse)
     public bool SegmentHitsTarget(Vector3 a, Vector3 b, float fuse)
     {
-        foreach (var s in asteroids)
-            if (s && SegmentSphere(a, b, s.transform.position, s.radius + fuse, out _)) return true;
+        // the rocks' real (stretched) shapes first - the radius sphere misses the tips of long rocks
+        Vector3 ab = b - a;
+        float len = ab.magnitude;
+        if (Physics.CheckSphere(b, fuse, RockMask, QueryTriggerInteraction.Ignore)) return true;
+        if (len > 1e-4f && Physics.SphereCast(a, fuse, ab / len, out _, len, RockMask, QueryTriggerInteraction.Ignore)) return true;
         foreach (var e in enemies)
             if (e && SegmentSphere(a, b, e.transform.position, e.radius + fuse, out _)) return true;
         return false;
     }
 
     // Proton torpedo blast: destroys everything within the radius
+    static AudioClip seismic;
+
     public void Detonate(Vector3 pos, float radius)
     {
         Effects.TorpedoBlast(pos, radius);
-        if (SoundManager.I) SoundManager.Play(SoundManager.I.explosion, 1f, 0.6f);
+        // the seismic-charge boom (Resources/Audio/SeismicCharge: trimmed to the blast, quieter, muffled)
+        if (seismic == null) seismic = Resources.Load<AudioClip>("Audio/SeismicCharge");
+        if (SoundManager.I) { SoundManager.Play(seismic != null ? seismic : SoundManager.I.explosion, 1f, seismic != null ? 1f : 0.6f); SoundManager.DuckRocks(3.5f); }
         game.CameraShake(0.8f);
+        BlastWithin(pos, radius);
+        // the shockwave: a sphere of energy racing out to 7x the blast radius (~100 m) - every rock and fighter its
+        // blue edge touches blows up too (a chain of explosions rolling outwards)
+        StartCoroutine(Shockwave(pos, radius * 7f, 1.6f));
+    }
+
+    System.Collections.IEnumerator Shockwave(Vector3 pos, float maxRadius, float duration)
+    {
+        var shader = Shader.Find("Lab6/Shockwave");
+        if (shader == null) yield break;
+        var go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        go.name = "Shockwave";
+        Destroy(go.GetComponent<Collider>());
+        var r = go.GetComponent<MeshRenderer>();
+        r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        r.receiveShadows = false;
+        var mat = new Material(shader);
+        r.sharedMaterial = mat;
+        go.transform.position = pos;
+        // a light that travels with the edge (the rocks around light up blue as it passes)
+        var lgo = new GameObject("Shockwave Light");
+        lgo.transform.position = pos;
+        var light = Lab6Render.AddLight(lgo, LightType.Point);
+        light.color = new Color(0.4f, 0.75f, 1f);
+        light.shadows = LightShadows.None;
+        float t = 0f;
+        while (t < duration)
+        {
+            t += Time.deltaTime;
+            float k = Mathf.Clamp01(t / duration);
+            float ease = 1f - Mathf.Pow(1f - k, 3f);          // fast at first, slowing as it spreads
+            float rad = Mathf.Lerp(1.5f, maxRadius, ease);
+            go.transform.localScale = Vector3.one * rad * 2f;
+            mat.SetFloat("_Radius", rad);
+            float fade = 1f - Mathf.SmoothStep(0.55f, 1f, k);
+            mat.SetFloat("_Fade", fade);
+            light.range = rad * 1.6f;
+            light.intensity = Lab6Render.Lux(30f * fade);
+            BlastWithin(pos, rad);
+            yield return null;
+        }
+        Destroy(go);
+        Destroy(lgo);
+        Destroy(mat);
+    }
+
+
+    // everything the sphere of this radius reaches is destroyed
+    void BlastWithin(Vector3 pos, float radius)
+    {
+        // every rock whose real shape the blast touches...
+        int hits = Physics.OverlapSphereNonAlloc(pos, radius, blastHits, RockMask, QueryTriggerInteraction.Ignore);
+        for (int h = 0; h < hits; h++)
+        {
+            var s = RockOf(blastHits[h]);
+            if (s && s.gameObject.activeInHierarchy && asteroids.Contains(s)) DestroyAsteroid(s, true);
+        }
+        // ...and, as before, any whose centre is within reach
         for (int i = asteroids.Count - 1; i >= 0; i--)
         {
+            if (i >= asteroids.Count) continue;
             var s = asteroids[i];
             if (s && (s.transform.position - pos).magnitude < radius + s.radius) DestroyAsteroid(s, true);
         }
         for (int i = enemies.Count - 1; i >= 0; i--)
         {
+            if (i >= enemies.Count) continue;
             var e = enemies[i];
             if (e && (e.transform.position - pos).magnitude < radius + e.radius) DestroyEnemy(e, true);
         }
@@ -904,8 +1089,6 @@ public class FieldSpawner : MonoBehaviour
         Vector3 b = start + dir * distance;
         foreach (var e in enemies)
             if (e && SegmentSphere(start, b, e.transform.position, e.radius + 0.8f, out _)) return true;
-        foreach (var s in asteroids)
-            if (s && SegmentSphere(start, b, s.transform.position, s.radius + 0.3f, out _)) return true;
-        return false;
+        return distance > 1e-3f && Physics.SphereCast(start, 0.3f, dir, out _, distance, RockMask, QueryTriggerInteraction.Ignore);
     }
 }
